@@ -4,13 +4,13 @@
 [[pumps]]
 name = "pump1"
 pin = 27                 # GPIO (BCM) pin driving the relay
-flow_ml_per_s = 30       # measured 2026-12-06
+flow_ml_per_s = 29.2       # measured 2026-12-06
 max_runtime = 10         # hard safety cap in seconds for a single run
 
 [[pumps]]
 name = "pump2"
 pin = 17
-flow_ml_per_s = 30       # measured 2026-12-06
+flow_ml_per_s = 29.2       # measured 2026-12-06
 max_runtime = 20
 
 # ---------------------------------------------------------------------------
