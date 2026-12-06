@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
 
     seconds = args.seconds if args.seconds is not None else args.ml / pump_cfg.flow_ml_per_s
     if seconds > pump_cfg.max_runtime:
-        log.error("%.1f s exceeds %s max_runtime of %g s (= %g ml); refusing",
+        log.error("%.2f s exceeds %s max_runtime of %g s (= %g ml); refusing",
                   seconds, pump_cfg.name, pump_cfg.max_runtime,
                   pump_cfg.max_runtime * pump_cfg.flow_ml_per_s)
         return 2

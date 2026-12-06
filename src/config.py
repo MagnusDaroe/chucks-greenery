@@ -142,9 +142,6 @@ def parse_config(data: dict) -> Config:
 
 def load_config(path: Path) -> Config:
     if not path.exists():
-        raise ConfigError(
-            f"config file not found: {path} "
-            "(copy config/config.example.toml to config/config.toml)"
-        )
+        raise ConfigError(f"config file not found: {path}")
     with path.open("rb") as f:
         return parse_config(tomllib.load(f))
