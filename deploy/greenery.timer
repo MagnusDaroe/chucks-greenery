@@ -1,0 +1,17 @@
+# Install:
+#   sudo cp deploy/greenery.service deploy/greenery.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now greenery.timer
+#
+# Check:  systemctl list-timers greenery.timer
+# Logs:   journalctl -u greenery.service
+
+[Unit]
+Description=Run the Chuck's Greenery watering check every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

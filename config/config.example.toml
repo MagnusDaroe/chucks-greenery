@@ -1,0 +1,28 @@
+# Copy this file to config/config.toml and edit it for your setup.
+# config/config.toml is gitignored, so your own pins and amounts stay local.
+
+# ---------------------------------------------------------------------------
+# Pumps: one entry per physical pump (the hardware)
+# ---------------------------------------------------------------------------
+[[pumps]]
+name = "pump1"
+pin = 27                 # GPIO (BCM) pin driving the relay
+flow_ml_per_s = 30       # measured 2026-12-06
+max_runtime = 10         # hard safety cap in seconds for a single run
+
+# Second pump: fill in its GPIO pin and uncomment.
+# [[pumps]]
+# name = "pump2"
+# pin = 22
+# flow_ml_per_s = 30     # measured 2026-12-06
+# max_runtime = 10
+
+# ---------------------------------------------------------------------------
+# Plants: what each plant needs, and which pump feeds it
+# ---------------------------------------------------------------------------
+[[plants]]
+name = "chili"
+pump = "pump1"
+amount_ml = 100
+every = "2d"             # units: d, h, m (combinations like "1d12h" work too)
+at = "07:00"             # optional; only allowed when `every` is whole days

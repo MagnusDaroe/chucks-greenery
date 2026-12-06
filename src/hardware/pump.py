@@ -50,11 +50,6 @@ class WaterPump:
         self._relay.off()
         self._relay.close()
 
-    def close(self) -> None:
-        """Make sure the pump is off and release the GPIO pin."""
-        self._relay.off()
-        self._relay.close()
-
     def __enter__(self) -> "WaterPump":
         return self
 

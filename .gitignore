@@ -1,0 +1,9 @@
+# Local setup: copy config/config.example.toml to config/config.toml
+config/config.toml
+
+# Runtime data (state.json, lock file)
+data/*
+!data/.gitkeep
+
+__pycache__/
+*.pyc
