@@ -23,8 +23,3 @@ amount_ml = 250
 every = "7d"             # units: d, h, m (combinations like "1d12h" work too)
 at = "12:00"             # optional; only allowed when `every` is whole days
 
-[[plants]]
-name = "Fakeplant"
-pump = "pump2"
-amount_ml = 100
-every = "15m"            # A check is made every 15 min, so no more often than that
