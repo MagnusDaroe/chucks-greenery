@@ -3,15 +3,15 @@
 # ---------------------------------------------------------------------------
 [[pumps]]
 name = "pump1"
-pin = 27                 # GPIO (BCM) pin driving the relay
-flow_ml_per_s = 28.2      # measured 2026-12-06
-max_runtime = 10         # hard safety cap in seconds for a single run
+pin = 27                 # pin on the pi
+flow_ml_per_s = 28.2     # measured 2026-12-06
+max_runtime = 30         # hard safety cap in seconds for a single run
 
 [[pumps]]
 name = "pump2"
 pin = 17
 flow_ml_per_s = 28.2     # measured 2026-12-06
-max_runtime = 20
+max_runtime = 30
 
 # ---------------------------------------------------------------------------
 # Plants: what each plant needs, and which pump feeds it
@@ -20,5 +20,11 @@ max_runtime = 20
 name = "chili"
 pump = "pump1"
 amount_ml = 100
-every = "2d"             # units: d, h, m (combinations like "1d12h" work too)
-at = "07:00"             # optional; only allowed when `every` is whole days
+every = "5d"             # units: d, h, m (combinations like "1d12h" work too)
+at = "12:00"             # optional; only allowed when `every` is whole days
+
+[[plants]]
+name = "Fakeplant"
+pump = "pump2"
+amount_ml = 100
+every = "1m"             

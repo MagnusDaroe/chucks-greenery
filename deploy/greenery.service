@@ -1,14 +1,13 @@
 # One watering check. Triggered by greenery.timer; can also be run by hand:
 #   sudo systemctl start greenery.service
 #
-# Adjust User and the paths below to where the repo lives on the Pi.
-# The user must be in the "gpio" group.
+# Template: deploy/setup.sh fills in @USER@ and @REPO@ and installs it.
 
 [Unit]
 Description=Chuck's Greenery: water plants that are due
 
 [Service]
 Type=oneshot
-User=pi
-WorkingDirectory=/home/pi/chucks-greenery
-ExecStart=/usr/bin/python3 /home/pi/chucks-greenery/src/main.py
+User=@USER@
+WorkingDirectory=@REPO@
+ExecStart=/usr/bin/python3 @REPO@/src/main.py

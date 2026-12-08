@@ -1,9 +1,5 @@
-# Install:
-#   sudo cp deploy/greenery.service deploy/greenery.timer /etc/systemd/system/
-#   sudo systemctl daemon-reload
-#   sudo systemctl enable --now greenery.timer
-#
-# Check:  systemctl list-timers greenery.timer
+# Installed by deploy/setup.sh.
+# Check:  systemctl list-timers 'greenery*'
 # Logs:   journalctl -u greenery.service
 
 [Unit]

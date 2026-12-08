@@ -29,6 +29,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--config", type=Path, default=ROOT / "config" / "config.toml")
     p.add_argument("--data-dir", type=Path, default=ROOT / "data")
     p.add_argument("--dry-run", action="store_true", help="don't touch GPIO or save state")
+    p.add_argument("--check-config", action="store_true",
+                   help="only validate the config file, then exit")
     p.add_argument("-v", "--verbose", action="store_true")
     return p.parse_args(argv)
 
@@ -45,6 +47,10 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as e:
         log.error("%s", e)
         return 2
+
+    if args.check_config:
+        log.info("config OK: %d pump(s), %d plant(s)", len(config.pumps), len(config.plants))
+        return 0
 
     if args.dry_run:
         from hardware.fake_pump import FakePump as Pump

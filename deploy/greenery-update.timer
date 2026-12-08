@@ -1,0 +1,14 @@
+# Installed by deploy/setup.sh.
+# Logs:   journalctl -u greenery-update.service
+
+[Unit]
+Description=Check for Chuck's Greenery updates every hour
+
+[Timer]
+OnBootSec=5min
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

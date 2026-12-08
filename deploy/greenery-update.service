@@ -1,0 +1,15 @@
+# Pull new commits and apply them. Triggered by greenery-update.timer; by hand:
+#   sudo systemctl start greenery-update.service
+#
+# Runs as root (to reinstall systemd units when they change), but every git
+# and python command inside update.sh runs as the repo's owner.
+# Template: deploy/setup.sh fills in @REPO@ and installs it.
+
+[Unit]
+Description=Chuck's Greenery: pull updates from git
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash @REPO@/deploy/update.sh
