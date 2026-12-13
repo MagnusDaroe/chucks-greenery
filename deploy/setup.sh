@@ -56,13 +56,17 @@ for group in gpio video; do
     fi
 done
 
-# 3. Is a camera connected? (informational)
-if command -v rpicam-hello >/dev/null; then
-    if rpicam-hello --list-cameras 2>&1 | grep -q "^[0-9] :"; then
-        log "camera: $(rpicam-hello --list-cameras 2>&1 | grep -m1 '^[0-9] :')"
-    else
-        log "WARNING: no camera detected. Check the ribbon cable (power off first)."
-    fi
+# 3. Is a camera connected? (informational; via picamera2, so it works on
+#    Raspberry Pi OS and Ubuntu alike)
+cameras="$(as_user python3 -c '
+from picamera2 import Picamera2
+for c in Picamera2.global_camera_info():
+    print(c.get("Model", "?"), c.get("Id", ""))' 2>/dev/null || true)"
+if [[ -n $cameras ]]; then
+    log "camera detected: $cameras"
+else
+    log "WARNING: no camera detected. Check the ribbon cable (power off first)"
+    log "         and that /boot/firmware/config.txt has camera_auto_detect=1."
 fi
 
 # 4. Data folder, lock file and role, owned by the user

@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from greenery.common import outbox  # noqa: E402
-from greenery.camera import photos  # noqa: E402
+from greenery.camera import framing, photos  # noqa: E402
 from greenery.common.config import ConfigError, parse_config  # noqa: E402
 from greenery.camera.fake_camera import FakeCamera  # noqa: E402
 from greenery.common.history import WATERING_FIELDS, append_row  # noqa: E402
@@ -111,6 +111,44 @@ class CameraConfigTests(unittest.TestCase):
         self.assertFalse(night.is_on(D(12)))
 
 
+try:
+    import PIL  # noqa: F401  (installed with picamera2 on the Pi)
+    HAVE_PIL = True
+except ImportError:
+    HAVE_PIL = False
+
+
+class FramingTests(unittest.TestCase):
+    def test_output_size(self):
+        self.assertEqual(framing.output_size(4608, 2592, None, 0), (4608, 2592))
+        self.assertEqual(framing.output_size(4608, 2592, (0.4, 0, 0.47, 1), 0), (2166, 2592))
+        self.assertEqual(framing.output_size(4608, 2592, (0.4, 0, 0.47, 1), 90), (2592, 2166))
+        self.assertEqual(framing.output_size(4608, 2592, None, 270), (2592, 4608))
+
+    def test_crop_box_stays_in_frame(self):
+        self.assertEqual(framing.crop_box(100, 50, (0.5, 0.5, 0.5, 0.5)), (50, 25, 100, 50))
+
+    def test_config(self):
+        cfg = parse_config(config_dict(cameras=[{"name": "cam1", "crop": [0.4, 0, 0.47, 1], "rotate": 90}]))
+        self.assertEqual(cfg.cameras["cam1"].crop, (0.4, 0.0, 0.47, 1.0))
+        self.assertEqual(cfg.cameras["cam1"].rotate, 90)
+        for bad in ([0.6, 0, 0.5, 1], [0, 0, 0, 1], [0, 0, 1], "middle"):
+            with self.assertRaises(ConfigError, msg=bad):
+                parse_config(config_dict(cameras=[{"name": "cam1", "crop": bad}]))
+        with self.assertRaises(ConfigError):
+            parse_config(config_dict(cameras=[{"name": "cam1", "rotate": 45}]))
+
+    @unittest.skipUnless(HAVE_PIL, "Pillow not installed")
+    def test_apply(self):
+        from PIL import Image
+        img = Image.new("RGB", (400, 200))
+        img.putpixel((399, 0), (255, 0, 0))          # top-right corner marker
+        out = framing.apply(img, (0.5, 0, 0.5, 1), 90)
+        self.assertEqual(out.size, (200, 200))
+        # cropped right half, rotated 90 clockwise: top-right moves to bottom-right
+        self.assertEqual(out.getpixel((199, 199)), (255, 0, 0))
+
+
 class CaptureRunTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -158,6 +196,12 @@ class CaptureRunTests(unittest.TestCase):
         self.assertEqual(row["plants_in_view"], "chili")
         self.assertEqual(row["width"], "4608")
         self.assertTrue(row["file"].startswith("images/2026-12-13/cam1_timelapse_"))
+
+    def test_csv_records_cropped_size(self):
+        self.cfg = parse_config(config_dict(cameras=[{"name": "cam1", "crop": [0.4, 0, 0.47, 1]}]))
+        self.run_at(D(9))
+        row = self.rows()[0]
+        self.assertEqual((row["width"], row["height"]), ("2166", "2592"))
 
     def test_dry_run_saves_nothing(self):
         photos.run_captures(self.cfg, self.data, D(9), lambda c: FakeCamera(c), dry_run=True)

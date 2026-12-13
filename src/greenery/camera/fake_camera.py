@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+from greenery.camera import framing
 from greenery.common.config import CameraConfig
 
 log = logging.getLogger(__name__)
@@ -21,12 +22,14 @@ class FakeCamera:
     def capture(self, path: Path, width: int, height: int, quality: int) -> dict:
         if self.fail:
             raise RuntimeError("fake camera failure")
-        log.info("[dry-run] %s would take %dx%d q%d -> %s",
-                 self.cfg.name, width, height, quality, path.name)
+        out_w, out_h = framing.output_size(width, height, self.cfg.crop, self.cfg.rotate)
+        log.info("[dry-run] %s would take %dx%d q%d, saved as %dx%d -> %s",
+                 self.cfg.name, width, height, quality, out_w, out_h, path.name)
         if self.write_file:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"fake jpeg")
-        return {"exposure_us": self.cfg.exposure_us, "gain": self.cfg.gain,
+        return {"width": out_w, "height": out_h,
+                "exposure_us": self.cfg.exposure_us, "gain": self.cfg.gain,
                 "awb_red": None, "awb_blue": None,
                 "lens_position": self.cfg.lens_position, "lux": None,
                 "brightness": self.brightness}

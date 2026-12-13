@@ -61,6 +61,9 @@ class CameraConfig:
     gain: float | None = None
     awb_gains: tuple[float, float] | None = None
     lens_position: float | None = None
+    # Framing, applied before saving: see greenery/camera/framing.py
+    crop: tuple[float, float, float, float] | None = None
+    rotate: int = 0
 
     def sees(self, plant: str) -> bool:
         return not self.plants or plant in self.plants
@@ -230,6 +233,21 @@ def _parse_camera(entry: dict, plant_names: set[str]) -> CameraConfig:
     if lens is not None and (isinstance(lens, bool) or not isinstance(lens, (int, float)) or lens < 0):
         raise ConfigError(f"{where}: lens_position must be a number >= 0 (0 = infinity)")
 
+    crop = entry.get("crop")
+    if crop is not None:
+        if (not isinstance(crop, list) or len(crop) != 4
+                or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in crop)):
+            raise ConfigError(f"{where}: crop must be [x, y, width, height] as fractions 0-1")
+        x, y, w, h = (float(v) for v in crop)
+        if not (0 <= x < 1 and 0 <= y < 1 and 0 < w <= 1 and 0 < h <= 1
+                and x + w <= 1.0001 and y + h <= 1.0001):
+            raise ConfigError(f"{where}: crop must stay inside the frame "
+                              "(x + width <= 1 and y + height <= 1)")
+        crop = (x, y, w, h)
+    rotate = entry.get("rotate", 0)
+    if rotate not in (0, 90, 180, 270):
+        raise ConfigError(f"{where}: rotate must be 0, 90, 180 or 270")
+
     return CameraConfig(
         name=name,
         plants=tuple(plants),
@@ -241,6 +259,8 @@ def _parse_camera(entry: dict, plant_names: set[str]) -> CameraConfig:
         gain=_positive(entry["gain"], "gain", where) if "gain" in entry else None,
         awb_gains=awb,
         lens_position=float(lens) if lens is not None else None,
+        crop=crop,
+        rotate=rotate,
     )
 
 

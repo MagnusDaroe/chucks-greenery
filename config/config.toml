@@ -52,7 +52,12 @@ quality = 90                             # JPEG quality 1-100
 # exposure_us = 10000                    # shutter time in microseconds
 # gain = 1.0
 # awb_gains = [1.6, 1.3]                 # [red, blue]; auto white balance is unreliable on NoIR
-# lens_position = 2.0                    # fixed focus (dioptres, 0 = infinity); unset = autofocus
+# lens_position = 2.0                    # fixed focus (dioptres = 1 / metres; 0 = infinity); unset = autofocus
+                                         # find it with: python3 src/capture.py --test-shot /tmp/t.jpg --lens 1.5
+# Framing, applied on the Pi before saving. Find it with a full-frame test shot:
+#   python3 src/capture.py --test-shot /tmp/full.jpg --no-crop
+crop = [0.40, 0.0, 0.47, 1.0]            # [x, y, width, height] as fractions of the full frame
+rotate = 0                               # 0, 90, 180 or 270 degrees clockwise, after cropping
 
 # ---------------------------------------------------------------------------
 # Photo types. outside_lamp = "skip" (default) or "take" (e.g. with an IR light).

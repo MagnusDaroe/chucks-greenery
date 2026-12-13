@@ -138,7 +138,7 @@ def take_photo(job: Job, config: Config, data_dir: Path, now: datetime,
                     camera=cam_cfg.name, kind=job.kind, plant=job.plant or "",
                     plants_in_view=";".join(cam_cfg.plants),
                     file=str(path.relative_to(outbox.outbox_dir(data_dir))),
-                    width=p.width, height=p.height, dark=int(dark), **meta)
+                    dark=int(dark), **{"width": p.width, "height": p.height, **meta})
     return path
 
 

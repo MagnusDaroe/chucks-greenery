@@ -7,12 +7,18 @@ held between runs (only one program can use it at a time).
 from __future__ import annotations
 
 import logging
+import os
 import time
 from pathlib import Path
 
-from picamera2 import Picamera2
+# libcamera prints INFO/WARN chatter on every photo (harmless sensor-database
+# warnings for imx708_noir). Only show real errors. Must be set before import.
+os.environ.setdefault("LIBCAMERA_LOG_LEVELS", "*:ERROR")
 
-from greenery.common.config import CameraConfig
+from picamera2 import Picamera2  # noqa: E402
+
+from greenery.camera import framing  # noqa: E402
+from greenery.common.config import CameraConfig  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -51,16 +57,16 @@ class PiCamera:
                 lores={"size": LORES, "format": "YUV420"},
                 display=None,
             ))
-            cam.options["quality"] = quality
             cam.set_controls(self._controls())
             cam.start()
             time.sleep(SETTLE_FIXED_S if all_fixed else SETTLE_AUTO_S)
-            if c.lens_position is None:
-                cam.autofocus_cycle()
+            if c.lens_position is None and not cam.autofocus_cycle():
+                log.warning("%s: autofocus didn't lock; the photo may be blurry. "
+                            "Consider a fixed lens_position in the config.", c.name)
 
             request = cam.capture_request()
             try:
-                request.save("main", str(path))
+                image = request.make_image("main").copy()  # own copy before release
                 meta = request.get_metadata()
                 # YUV420: the first LORES[1] rows are the brightness (Y) plane.
                 brightness = float(request.make_array("lores")[:LORES[1]].mean())
@@ -70,8 +76,13 @@ class PiCamera:
         finally:
             cam.close()
 
+        image = framing.apply(image, c.crop, c.rotate)
+        image.save(path, format="JPEG", quality=quality)
+
         gains = meta.get("ColourGains") or (None, None)
         return {
+            "width": image.width,
+            "height": image.height,
             "exposure_us": meta.get("ExposureTime"),
             "gain": _round(meta.get("AnalogueGain"), 2),
             "awb_red": _round(gains[0], 3),
