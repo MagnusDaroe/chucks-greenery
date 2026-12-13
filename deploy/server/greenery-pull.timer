@@ -1,0 +1,13 @@
+# Installed by deploy/setup.sh (role: server).
+# Logs:   journalctl -u greenery-pull.service
+
+[Unit]
+Description=Pull Chuck's Greenery photos from the Pi every 15 minutes
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*:0/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

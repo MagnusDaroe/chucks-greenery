@@ -1,4 +1,4 @@
-# Installed by deploy/setup.sh (role: pi).
+# Installed by deploy/setup.sh (role: pi and server).
 # Logs:   journalctl -u greenery-update.service
 
 [Unit]

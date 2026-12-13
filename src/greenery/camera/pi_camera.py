@@ -77,7 +77,11 @@ class PiCamera:
             cam.close()
 
         image = framing.apply(image, c.crop, c.rotate)
-        image.save(path, format="JPEG", quality=quality)
+        # Write to a temp name, then rename: the server's pull skips *.tmp, so
+        # it can never copy (and delete) a half-written photo.
+        tmp = path.with_name(path.name + ".tmp")
+        image.save(tmp, format="JPEG", quality=quality)
+        os.replace(tmp, path)
 
         gains = meta.get("ColourGains") or (None, None)
         return {

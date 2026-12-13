@@ -3,7 +3,7 @@
 #
 # Runs as root (to reinstall systemd units when they change), but every git
 # and python command inside update.sh runs as the repo's owner.
-# Template: deploy/setup.sh (role: pi) fills in @REPO@ and installs it.
+# Template: deploy/setup.sh (role: pi and server) fills in @REPO@ and installs it.
 
 [Unit]
 Description=Chuck's Greenery: pull updates from git

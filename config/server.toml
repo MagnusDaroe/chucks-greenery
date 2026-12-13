@@ -1,0 +1,14 @@
+# Settings for the server (the PC that collects photos and serves the website).
+# The Pi ignores this file.
+
+[pi]
+host = "escraftpi"                       # Tailscale (or LAN) name or IP of the Pi
+user = "escraftpi"                       # user the server logs in as (SSH key, no password)
+repo = "/home/escraftpi/chucks-greenery" # where the repo lives on the Pi
+
+[archive]
+dir = ""                                 # where photos + CSVs are kept; "" = <repo>/data/archive
+
+[web]
+host = "0.0.0.0"                         # listen on all interfaces (LAN + Tailscale)
+port = 8080                              # open http://<server>:8080

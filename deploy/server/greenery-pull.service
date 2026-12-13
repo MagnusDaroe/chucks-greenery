@@ -1,0 +1,15 @@
+# Pull photos and CSVs from the Pi into the archive. Triggered by greenery-pull.timer.
+# By hand: sudo systemctl start greenery-pull.service
+#
+# Template: deploy/setup.sh (role: server) fills in @USER@ and @REPO@ and installs it.
+
+[Unit]
+Description=Chuck's Greenery: pull photos from the Pi
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@REPO@
+ExecStart=/usr/bin/python3 @REPO@/src/pull.py

@@ -4,3 +4,6 @@ data/*
 
 __pycache__/
 *.pyc
+
+# Photos belong in data/outbox, never in git
+*.jpg

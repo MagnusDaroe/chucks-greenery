@@ -51,4 +51,7 @@ if ! git_ diff --quiet "$old" "$new" -- deploy/; then
     bash "$REPO/deploy/setup.sh" --units-only
 fi
 
+# Running services (the website) still have the old code loaded.
+restart_daemons "$(read_role)"
+
 log "update applied"

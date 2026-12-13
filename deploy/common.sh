@@ -1,9 +1,6 @@
 # Shared helpers for setup.sh and update.sh. Sourced, not run directly.
 #
-# Unit files live in deploy/<role>/. The symlinks deploy/greenery*.service|timer
-# only exist so the *previous* update.sh (which looked there) can install units
-# safely during the one update that moves them. Delete them once the Pi has
-# updated past that commit and setup.sh pi has been run.
+# Unit files live in deploy/<role>/ (pi or server).
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Everything runs as whoever owns the repo folder (e.g. escraftpi), never root.
@@ -32,19 +29,20 @@ read_role() {
 }
 
 # Fill in the unit templates in deploy/<role>/ and (re)install them. Needs root.
-# Units named greenery* that are no longer in the repo are removed.
+# Units with an [Install] section (timers, the website) are enabled and
+# (re)started. Units named greenery* that are no longer in the repo are removed.
 install_units() {
     local role="$1" dir="$REPO/deploy/$1" unit name
     [[ $EUID -eq 0 ]] || die "installing systemd units needs root: sudo bash $REPO/deploy/setup.sh --units-only"
     [[ -d $dir ]] || die "no systemd units for role '$role' (expected $dir)"
 
-    local -a installed=() timers=()
+    local -a installed=() enable=()
     for unit in "$dir"/*.service "$dir"/*.timer; do
         [[ -e $unit ]] || continue
         name="$(basename "$unit")"
         sed -e "s#@USER@#$RUN_USER#g" -e "s#@REPO@#$REPO#g" "$unit" > "/etc/systemd/system/$name"
         installed+=("$name")
-        [[ $name == *.timer ]] && timers+=("$name")
+        grep -q '^\[Install\]' "$unit" && enable+=("$name")
     done
 
     for unit in /etc/systemd/system/greenery*.service /etc/systemd/system/greenery*.timer; do
@@ -58,9 +56,20 @@ install_units() {
     done
 
     systemctl daemon-reload
-    systemctl enable "${timers[@]}" >/dev/null 2>&1
-    systemctl restart "${timers[@]}"   # so changed schedules take effect now
+    systemctl enable "${enable[@]}" >/dev/null 2>&1
+    systemctl restart "${enable[@]}"   # so changed schedules / code take effect now
     log "installed ${#installed[@]} systemd units (role $role, user $RUN_USER, repo $REPO)"
+}
+
+# Long-running services (those with Restart=) keep old code in memory after a
+# pull; restart them. Needs root; does nothing for services that aren't running.
+restart_daemons() {
+    local role="$1" unit
+    [[ $EUID -eq 0 ]] || return 0
+    for unit in "$REPO/deploy/$role"/*.service; do
+        [[ -e $unit ]] && grep -q '^Restart=' "$unit" || continue
+        systemctl try-restart "$(basename "$unit")" && log "restarted $(basename "$unit")"
+    done
 }
 
 # The python side opens the lock files for writing, so they must belong to the user.
