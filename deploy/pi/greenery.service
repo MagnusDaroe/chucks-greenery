@@ -1,0 +1,13 @@
+# One watering check. Triggered by greenery.timer; can also be run by hand:
+#   sudo systemctl start greenery.service
+#
+# Template: deploy/setup.sh (role: pi) fills in @USER@ and @REPO@ and installs it.
+
+[Unit]
+Description=Chuck's Greenery: water plants that are due
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@REPO@
+ExecStart=/usr/bin/python3 @REPO@/src/main.py

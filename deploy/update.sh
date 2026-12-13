@@ -44,10 +44,11 @@ if ! as_user python3 "$REPO/src/main.py" --check-config \
     die "new version failed checks; rolled back to $(git_ rev-parse --short "$old")"
 fi
 
-# Re-apply systemd units only if they changed.
+# Re-apply systemd units only if they changed. Runs the *new* setup.sh in a
+# fresh process, so changes to the deploy scripts themselves are picked up.
 if ! git_ diff --quiet "$old" "$new" -- deploy/; then
     log "deploy/ changed, reinstalling systemd units"
-    install_units
+    bash "$REPO/deploy/setup.sh" --units-only
 fi
 
 log "update applied"

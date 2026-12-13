@@ -1,13 +1,1 @@
-# Installed by deploy/setup.sh.
-# Check:  systemctl list-timers 'greenery*'
-# Logs:   journalctl -u greenery.service
-
-[Unit]
-Description=Run the Chuck's Greenery watering check every 15 minutes
-
-[Timer]
-OnCalendar=*:0/15
-Persistent=true
-
-[Install]
-WantedBy=timers.target
+pi/greenery.timer

@@ -1,44 +1,75 @@
 #!/usr/bin/env bash
-# Set up Chuck's Greenery on this Pi. Safe to run again at any time.
+# Set up Chuck's Greenery on this machine. Safe to run again at any time.
 #
-#   sudo bash deploy/setup.sh               full setup
-#   sudo bash deploy/setup.sh --units-only  only (re)install the systemd units
+#   sudo bash deploy/setup.sh pi              full setup of the Pi
+#   sudo bash deploy/setup.sh server          full setup of the server (not built yet)
+#   sudo bash deploy/setup.sh --units-only    only (re)install this machine's systemd units
+#
+# The role is remembered in data/role, so later runs and update.sh know it.
 #
 # Afterwards:
-#   systemctl list-timers 'greenery*'       when the next runs are
-#   journalctl -u greenery.service -f       watering log
-#   journalctl -u greenery-update.service   update log
+#   systemctl list-timers 'greenery*'         when the next runs are
+#   journalctl -u greenery.service -f         watering log
+#   journalctl -u greenery-capture.service    photo log
+#   journalctl -u greenery-update.service     update log
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
-[[ $EUID -eq 0 ]] || die "run with sudo: sudo bash $0"
+usage="usage: sudo bash $0 pi|server   or   sudo bash $0 --units-only"
+role="" units_only=false
+for arg in "$@"; do
+    case $arg in
+        pi|server) role=$arg ;;
+        --units-only) units_only=true ;;
+        *) die "$usage" ;;
+    esac
+done
+
+[[ $EUID -eq 0 ]] || die "run with sudo. $usage"
 [[ $RUN_USER != root ]] || die "the repo is owned by root; clone it as your normal user instead"
 
-if [[ ${1:-} == --units-only ]]; then
-    install_units
+if $units_only; then
+    install_units "${role:-$(read_role)}"
     exit 0
 fi
+[[ -n $role ]] || die "say which machine this is. $usage"
+[[ $role == pi ]] || die "server setup isn't built yet"
 
-log "repo: $REPO   user: $RUN_USER"
+log "repo: $REPO   user: $RUN_USER   role: $role"
 
-# 1. Python 3.11+ (tomllib) and gpiozero
+# 1. Python 3.11+ (tomllib), gpiozero for the pumps, picamera2 for the camera
 as_user python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
     || die "python3 is older than 3.11; tomllib is missing"
-if ! as_user python3 -c 'import gpiozero' 2>/dev/null; then
-    log "installing python3-gpiozero"
-    apt-get update -q && apt-get install -y -q python3-gpiozero
+missing=()
+as_user python3 -c 'import gpiozero' 2>/dev/null || missing+=(python3-gpiozero)
+as_user python3 -c 'import picamera2' 2>/dev/null || missing+=(python3-picamera2)
+if (( ${#missing[@]} )); then
+    log "installing ${missing[*]}"
+    apt-get update -q && apt-get install -y -q "${missing[@]}"
 fi
 
-# 2. GPIO access without root
-if ! id -nG "$RUN_USER" | grep -qw gpio; then
-    usermod -aG gpio "$RUN_USER"
-    log "added $RUN_USER to the gpio group (takes effect for new logins)"
+# 2. Hardware access without root: gpio for the pumps, video for the camera
+for group in gpio video; do
+    if ! id -nG "$RUN_USER" | grep -qw "$group"; then
+        usermod -aG "$group" "$RUN_USER"
+        log "added $RUN_USER to the $group group (takes effect for new logins)"
+    fi
+done
+
+# 3. Is a camera connected? (informational)
+if command -v rpicam-hello >/dev/null; then
+    if rpicam-hello --list-cameras 2>&1 | grep -q "^[0-9] :"; then
+        log "camera: $(rpicam-hello --list-cameras 2>&1 | grep -m1 '^[0-9] :')"
+    else
+        log "WARNING: no camera detected. Check the ribbon cable (power off first)."
+    fi
 fi
 
-# 3. Data folder and lock file, owned by the user
+# 4. Data folder, lock file and role, owned by the user
 ensure_data_dir
+echo "$role" | as_user tee "$ROLE_FILE" >/dev/null
 
-# 4. Can the Pi pull without a password prompt? (needed for auto-update)
+# 5. Can this machine pull without a password prompt? (needed for auto-update)
 if as_user git -C "$REPO" ls-remote --exit-code origin HEAD >/dev/null 2>&1; then
     log "git: can reach origin without a prompt"
 else
@@ -46,13 +77,15 @@ else
     log "         auto-update will fail until $RUN_USER has a passphrase-less SSH key on GitHub"
 fi
 
-# 5. Config sanity check before anything starts watering
+# 6. Config sanity check before anything starts
 as_user python3 "$REPO/src/main.py" --check-config || die "fix config/config.toml first"
 
-# 6. Timers
-install_units
+# 7. Timers
+install_units "$role"
 
-log "what the first watering check will do:"
-as_user python3 "$REPO/src/main.py" --dry-run || true
+log "watering status:"
+as_user python3 "$REPO/src/main.py" --status || true
+log "photo status:"
+as_user python3 "$REPO/src/capture.py" --status || true
 log "done. Next runs:"
-systemctl list-timers "${TIMERS[@]}" --no-pager
+systemctl list-timers 'greenery*' --no-pager

@@ -1,0 +1,12 @@
+# Installed by deploy/setup.sh (role: pi).
+# Logs:   journalctl -u greenery-capture.service
+
+[Unit]
+Description=Check for due Chuck's Greenery photos every minute
+
+[Timer]
+OnCalendar=*:*:00
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

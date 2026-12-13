@@ -1,0 +1,14 @@
+# Take the photos that are due. Triggered every minute by greenery-capture.timer.
+# By hand: sudo systemctl start greenery-capture.service
+#
+# Template: deploy/setup.sh (role: pi) fills in @USER@ and @REPO@ and installs it.
+# The user must be in the "video" group (setup.sh takes care of that).
+
+[Unit]
+Description=Chuck's Greenery: take photos that are due
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@REPO@
+ExecStart=/usr/bin/python3 @REPO@/src/capture.py

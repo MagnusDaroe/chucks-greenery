@@ -1,4 +1,4 @@
-"""Decide when a plant is due. Pure logic: no hardware, no files.
+"""When is a plant due for water? Pure logic: no hardware, no files.
 
 Times are naive local time (what the Pi's clock says). The one-hour jump
 at daylight-saving changes is irrelevant for watering plants.
@@ -8,8 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from config import PlantConfig
-
+from greenery.common.config import PlantConfig
 
 def next_due(plant: PlantConfig, last_watered: datetime | None, now: datetime) -> datetime:
     """When the plant should next be watered.

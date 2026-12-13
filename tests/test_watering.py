@@ -1,4 +1,5 @@
-"""Tests for the hardware-free parts. Run with:  python3 -m unittest discover tests"""
+"""Tests for watering and the shared config/state code. No hardware needed.
+Run with:  python3 -m unittest discover tests"""
 
 import csv
 import sys
@@ -9,10 +10,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from config import ConfigError, PlantConfig, parse_config, parse_duration  # noqa: E402
-from history import log_watering  # noqa: E402
-from scheduler import is_due, next_due  # noqa: E402
-from state import load_state, save_state  # noqa: E402
+from greenery.common.config import ConfigError, PlantConfig, parse_config, parse_duration  # noqa: E402
+from greenery.common.history import log_watering  # noqa: E402
+from greenery.watering.run import format_duration  # noqa: E402
+from greenery.watering.schedule import is_due, next_due  # noqa: E402
+from greenery.common.state import load_state, save_state  # noqa: E402
 
 
 def plant(every="2d", at=None):
@@ -30,6 +32,13 @@ class DurationTests(unittest.TestCase):
         for bad in ["", "2", "2x", "d", "2d junk", "0h"]:
             with self.assertRaises(ConfigError, msg=bad):
                 parse_duration(bad)
+
+
+class FormatTests(unittest.TestCase):
+    def test_format_duration(self):
+        self.assertEqual(format_duration(timedelta(days=4, hours=19, minutes=31)), "4d 19h 31m")
+        self.assertEqual(format_duration(timedelta(days=5)), "5d")
+        self.assertEqual(format_duration(timedelta(seconds=30)), "0m")
 
 
 class SchedulerTests(unittest.TestCase):
