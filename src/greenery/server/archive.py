@@ -66,3 +66,29 @@ def last_waterings(archive: Path) -> dict[str, dict]:
             for row in csv.DictReader(f):
                 latest[row["plant"]] = row
     return latest
+
+
+def is_day(text: str) -> bool:
+    """Looks like a day folder name, "2026-12-13"."""
+    return bool(_DATE_DIR.match(text))
+
+
+def days_with_photos(archive: Path, kind: str | None = None) -> list[str]:
+    """Days ("2026-12-13") that have at least one photo (of `kind`), oldest first."""
+    images = archive / "images"
+    if not images.is_dir():
+        return []
+    return [d.name for d in sorted(images.iterdir())
+            if d.is_dir() and _DATE_DIR.match(d.name) and photos_on(archive, d.name, kind)]
+
+
+def photos_on(archive: Path, day: str, kind: str | None = None) -> list[Photo]:
+    """All photos of one day (of `kind`), in the order they were taken."""
+    if not _DATE_DIR.match(day):
+        return []
+    folder = archive / "images" / day
+    if not folder.is_dir():
+        return []
+    photos = [p for p in map(parse_photo, folder.glob("*.jpg"))
+              if p and (kind is None or p.kind == kind)]
+    return sorted(photos, key=lambda p: (p.taken, p.path.name))

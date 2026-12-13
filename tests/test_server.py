@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from greenery.common.config import ConfigError  # noqa: E402
-from greenery.server import archive, pull, web  # noqa: E402
+from greenery.server import archive, pull, system, web  # noqa: E402
 from greenery.server.settings import ServerSettings, load_server_settings  # noqa: E402
 
 logging.disable(logging.CRITICAL)
@@ -151,13 +151,107 @@ class ArchiveAndWebTests(unittest.TestCase):
             server.server_close()
 
 
+class TimelapsePageTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.s = settings_for(self.root, self.root / "pi-repo")
+        img = self.s.archive_dir / "images"
+        for day, hours in [("2026-12-11", [8, 9]), ("2026-12-12", [6, 7, 8]), ("2026-12-13", [6])]:
+            (img / day).mkdir(parents=True)
+            for h in hours:
+                (img / day / f"cam1_timelapse_{day}T{h:02d}-00-00.jpg").write_bytes(b"x")
+        (img / "2026-12-13" / "cam1_health_2026-12-13T08-00-00.jpg").write_bytes(b"x")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_days_and_frames(self):
+        self.assertEqual(archive.days_with_photos(self.s.archive_dir, "timelapse"),
+                         ["2026-12-11", "2026-12-12", "2026-12-13"])
+        frames = archive.photos_on(self.s.archive_dir, "2026-12-12", "timelapse")
+        self.assertEqual([f.taken.hour for f in frames], [6, 7, 8])
+        self.assertEqual(archive.photos_on(self.s.archive_dir, "../etc"), [])
+
+    def test_default_is_newest_day(self):
+        page = web.render_timelapse(self.s, None)
+        self.assertIn("Sunday 13 December 2026", page)
+        self.assertIn('"time": "06:00"', page)
+        self.assertNotIn("health", page)          # only timelapse frames
+
+    def test_day_navigation(self):
+        page = web.render_timelapse(self.s, "2026-12-12")
+        self.assertIn('href="/timelapse?day=2026-12-11"', page)
+        self.assertIn('href="/timelapse?day=2026-12-13"', page)
+        self.assertEqual(page.count('"src"'), 3)
+
+    def test_bad_and_empty_days(self):
+        self.assertIsNone(web.render_timelapse(self.s, "not-a-day"))
+        self.assertIsNone(web.render_timelapse(self.s, "2026-13-45"))
+        self.assertIn("No timelapse photos on this day", web.render_timelapse(self.s, "2026-01-01"))
+        empty = settings_for(self.root / "nothing", self.root)
+        self.assertIn("No timelapse photos pulled yet", web.render_timelapse(empty, None))
+
+
+class SystemTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.proc, self.sys = root / "proc", root / "sys"
+        self.proc.mkdir()
+        (self.proc / "stat").write_text("cpu  100 0 100 700 100 0 0 0 0 0\ncpu0 1 2 3\n")
+        (self.proc / "meminfo").write_text(
+            "MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 400 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n")
+        (self.proc / "loadavg").write_text("0.50 0.40 0.30 1/100 123\n")
+        (self.proc / "uptime").write_text("3700.5 1000.0\n")
+        hw = self.sys / "class" / "hwmon"
+        for name, temps in [("hwmon0", {"name": "coretemp", "temp1_input": "45000",
+                                        "temp1_label": "Package id 0", "temp2_input": "0"}),
+                            ("hwmon1", {"name": "nvme", "temp1_input": "33850"})]:
+            (hw / name).mkdir(parents=True)
+            for f, v in temps.items():
+                (hw / name / f).write_text(v + "\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_gather(self):
+        info = system.gather(Path(self.tmp.name), proc=self.proc, sys_dir=self.sys, cpu_interval=0)
+        self.assertEqual(info.load, (0.5, 0.4, 0.3))
+        self.assertEqual((info.mem_total, info.mem_used), (1000 * 1024, 600 * 1024))
+        self.assertEqual(info.uptime_s, 3700.5)
+        self.assertIsNone(info.cpu_percent)       # same sample twice: no change measurable
+        self.assertEqual([(t.chip, t.label, t.celsius) for t in info.temperatures],
+                         [("coretemp", "Package id 0", 45.0), ("nvme", "temp1", 33.9)])
+        self.assertIsNotNone(info.disk_total)
+        page = web.render_server(settings_for(Path(self.tmp.name), Path("/x")), info)
+        self.assertIn("Package id 0", page)
+        self.assertIn("1 h 1 min", page)
+
+    def test_thermal_zone_fallback(self):
+        zone = self.sys / "class" / "thermal" / "thermal_zone0"
+        zone.mkdir(parents=True)
+        (zone / "type").write_text("cpu-thermal\n")
+        (zone / "temp").write_text("51234\n")
+        shutil.rmtree(self.sys / "class" / "hwmon")
+        self.assertEqual([(t.chip, t.celsius) for t in system.temperatures(self.sys)],
+                         [("cpu-thermal", 51.2)])
+
+    def test_real_machine(self):
+        info = system.gather(Path("/"), cpu_interval=0.05)   # whatever this Linux box has
+        self.assertTrue(info.hostname)
+
+
 class SettingsTests(unittest.TestCase):
     def test_repo_server_toml_is_valid(self):
-        s = load_server_settings(Path(__file__).resolve().parent.parent / "config" / "server.toml",
-                                 Path("/tmp/data"))
-        self.assertEqual(s.ssh_target, "escraftpi@escraftpi")
-        self.assertEqual(s.archive_dir, Path("/tmp/data/archive"))
-        self.assertEqual(s.remote(s.pi_outbox), "escraftpi@escraftpi:/home/escraftpi/chucks-greenery/data/outbox")
+        # Only that it loads: its values are yours to change without breaking tests.
+        load_server_settings(Path(__file__).resolve().parent.parent / "config" / "server.toml",
+                             Path("/tmp/data"))
+
+    def test_remote_paths(self):
+        s = ServerSettings(pi_host="pi.example", pi_user="me", pi_repo="/home/me/repo/",
+                           archive_dir=Path("/x"), web_host="0.0.0.0", web_port=8080)
+        self.assertEqual(s.remote(s.pi_outbox), "me@pi.example:/home/me/repo/data/outbox")
 
     def test_bad_port(self):
         with tempfile.TemporaryDirectory() as d:

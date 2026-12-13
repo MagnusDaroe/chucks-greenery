@@ -52,4 +52,9 @@ sudo systemctl start greenery-pull.service   # pull right now
 journalctl -u greenery-pull.service   # pull log (also greenery-web)
 ```
 
-The website is at `http://<server>:8080` (port in `config/server.toml`).
+The website is at `http://<server>:8080` (port in `config/server.toml`), reachable from
+any device in the same Tailscale network:
+
+- `/` latest photo with its date, last watering per plant, last pull
+- `/timelapse` play a day's timelapse photos (pick the day; arrow keys step, space plays)
+- `/server` CPU, memory, temperatures, archive disk space, uptime

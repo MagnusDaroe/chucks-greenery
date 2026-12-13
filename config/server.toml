@@ -2,7 +2,7 @@
 # The Pi ignores this file.
 
 [pi]
-host = "escraftpi"                       # Tailscale (or LAN) name or IP of the Pi
+host = "100.101.169.94"                  # the Pi's Tailscale address (tailscale status)
 user = "escraftpi"                       # user the server logs in as (SSH key, no password)
 repo = "/home/escraftpi/chucks-greenery" # where the repo lives on the Pi
 
