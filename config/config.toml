@@ -20,6 +20,13 @@ max_runtime = 30
 name = "chili"
 pump = "pump1"
 amount_ml = 250
-every = "7d"             # units: d, h, m (combinations like "1d12h" work too)
-at = "12:00"             # optional; only allowed when `every` is whole days
+every = "5d"             # units: d, h, m (combinations like "1d12h" work too)
+at = "07:00"             # optional; only allowed when `every` is whole days
+
+[[plants]]
+name = "The other plants"
+pump = "pump2"
+amount_ml = 150
+every = "4d"             # units: d, h, m (combinations like "1d12h" work too)
+at = "08:00"             # optional; only allowed when `every` is whole days
 

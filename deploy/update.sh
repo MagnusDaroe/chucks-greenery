@@ -16,8 +16,11 @@ ensure_data_dir
 exec 9<"$LOCK"
 flock -w 300 9 || die "a watering has held the lock for 5 min; trying again next time"
 
-if [[ -n "$(git_ status --porcelain --untracked-files=no)" ]]; then
-    die "the Pi has local changes, not updating. Inspect with: git -C $REPO status"
+changed="$(git_ status --porcelain --untracked-files=no)"
+if [[ -n $changed ]]; then
+    log "local changes on the Pi:"
+    echo "$changed"
+    die "not updating over local edits. Inspect with 'git -C $REPO diff'; set them aside with 'git -C $REPO stash'"
 fi
 
 git_ fetch --quiet origin || die "git fetch failed (network or SSH key?)"
