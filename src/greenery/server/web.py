@@ -1,11 +1,13 @@
-"""The website: latest photo, a day's timelapse, and how the server is doing.
+"""The website: latest photo, timelapse, waterings, and how the Pi and server are doing.
 
     python3 src/web.py               # serve on the host/port from server.toml
 
 Run all the time by deploy/server/greenery-web.service.
-Routes:  /                        latest photo + date, last waterings, last pull
+Routes:  /                        latest photo + date, per plant last/next watering
          /timelapse[?day=DATE]    play one day's timelapse photos (default: newest day)
-         /server                  CPU, memory, temperatures, disk, uptime
+         /waterings               history per plant, ml per week, before/after photos
+         /system                  Pi and server: CPU, memory, temperatures, disk, ...
+         /server                  same as /system (old link)
          /latest.jpg              the newest photo
          /images/...              any photo in the archive
 """
@@ -18,7 +20,7 @@ import json
 import logging
 import shutil
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,7 +30,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from greenery.common.config import ConfigError
 from greenery.common.paths import DEFAULT_DATA, DEFAULT_SERVER_CONFIG
 from greenery.common.state import read_json
-from greenery.server import archive, system
+from greenery.common import system
+from greenery.server import archive
 from greenery.server.pull import STATUS_FILE
 from greenery.server.settings import ServerSettings, load_server_settings
 
@@ -61,17 +64,38 @@ STYLE = """
   button, select { font: inherit; padding: .3rem .7rem; }
   .days { display: flex; gap: .75rem; align-items: center; margin-bottom: .75rem; flex-wrap: wrap; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; }
-  .stat { padding: 1rem; }
+  .stat { padding: 1rem; overflow-wrap: anywhere; }
   .bar { height: 10px; background: #e3e8de; border-radius: 5px; overflow: hidden; margin: .5rem 0 .25rem; }
   .bar div { height: 100%; background: #5b9a45; }
   .bar div.warn { background: #d69a2d; } .bar div.hot { background: #c0432f; }
+  h2 .muted, h3 .muted { font-weight: normal; }
+  h3 { font-size: .95rem; margin: 0 0 .5rem; }
+  .warnbox { background: #fdf3df; border-left: 4px solid #d69a2d; padding: .6rem 1rem; margin: .5rem 0; }
+  ul.plain { margin: .25rem 0; padding-left: 1.2rem; }
+  /* weekly ml chart: one small chart per plant, shared scale */
+  .weeks { display: flex; align-items: flex-end; gap: 2px; height: 110px;
+           border-bottom: 1px solid #c9d1c3; margin-top: 1.2rem; }
+  .weeks .col { flex: 1; height: 100%; display: flex; flex-direction: column;
+                justify-content: flex-end; align-items: center; position: relative; }
+  .weeks .col:hover { background: #eef2ea; }
+  .weeks .b { width: 70%; background: #5b9a45; border-radius: 4px 4px 0 0; min-height: 0; }
+  .weeks .v { position: absolute; font-size: .75rem; color: #1f2a1c; white-space: nowrap; }
+  .axis { display: flex; justify-content: space-between; font-size: .75rem; color: #5d6b58;
+          margin-top: .25rem; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; background: #fff; }
+  .pair figure { margin: 0; }
+  .pair figcaption { font-size: .8rem; color: #5d6b58; padding: .3rem .5rem; }
+  .pair .none { aspect-ratio: 2166 / 2592; display: flex; align-items: center;
+                justify-content: center; background: #eef2ea; color: #5d6b58; font-size: .85rem; }
+  .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; }
 """
 
 
 def layout(title: str, here: str, body: str, refresh: int | None = None) -> str:
     links = "".join(
         f'<a href="{href}"{" class=here" if name == here else ""}>{name}</a>'
-        for name, href in (("Latest", "/"), ("Timelapse", "/timelapse"), ("Server", "/server")))
+        for name, href in (("Latest", "/"), ("Timelapse", "/timelapse"),
+                           ("Waterings", "/waterings"), ("System", "/system")))
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
     return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width, initial-scale=1">{meta}'
@@ -89,6 +113,32 @@ def _ago(when: datetime, now: datetime) -> str:
     if hours < 48:
         return f"{hours} h ago"
     return f"{hours // 24} days ago"
+
+
+def _until(when: datetime, now: datetime) -> str:
+    minutes = int((when - now).total_seconds() // 60)
+    if minutes < 1:
+        return "now"
+    if minutes < 60:
+        return f"in {minutes} min"
+    hours = minutes // 60
+    if hours < 48:
+        return f"in {hours} h"
+    return f"in {hours // 24} days"
+
+
+def _local(text: str | None) -> datetime | None:
+    """An ISO timestamp (with or without offset) as naive local time, or None."""
+    if not text:
+        return None
+    try:
+        when = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return when.astimezone().replace(tzinfo=None) if when.tzinfo else when
+
+
+PI_STALE = timedelta(minutes=45)     # the Pi reports every 15 min, the server pulls every 15
 
 
 def _label(photo: archive.Photo) -> str:
@@ -113,17 +163,7 @@ def render_page(settings: ServerSettings, data_dir: Path, now: datetime) -> str:
     else:
         photo_html = '<div class="card empty muted">No photos pulled from the Pi yet.</div>'
 
-    waterings = archive.last_waterings(settings.archive_dir)
-    if waterings:
-        rows = []
-        for plant, row in sorted(waterings.items()):
-            when = datetime.fromisoformat(row["timestamp"])
-            rows.append(f"<tr><td>{e(plant)}</td><td>{when:%a %d %b %H:%M}</td>"
-                        f"<td>{e(row['amount_ml'])} ml</td></tr>")
-        waterings_html = ("<table><tr><th>Plant</th><th>When</th><th>Amount</th></tr>"
-                          + "".join(rows) + "</table>")
-    else:
-        waterings_html = '<p class="muted">None pulled yet.</p>'
+    waterings_html = _plants_table(settings.archive_dir, archive.pi_status(settings.archive_dir), now)
 
     status = read_json(data_dir / STATUS_FILE)
     if status.get("last_success"):
@@ -134,9 +174,53 @@ def render_page(settings: ServerSettings, data_dir: Path, now: datetime) -> str:
     if status.get("error"):
         pull_html += f' <span class="error">Last attempt failed: {e(status["error"])}</span>'
 
-    body = (f'{photo_html}<section><h2>Last waterings</h2>{waterings_html}</section>'
+    pi = archive.pi_status(settings.archive_dir)
+    reported = _local(pi.get("generated"))
+    if reported:
+        pull_html += f" The Pi last reported {reported:%d %b %H:%M} ({_ago(reported, now)})."
+        if now - reported > PI_STALE:
+            pull_html += ' <span class="error">That is longer ago than expected.</span>'
+
+    body = (f'{photo_html}<section><h2>Watering</h2>{waterings_html}</section>'
             f'<section class="muted">{pull_html}</section>')
     return layout("Latest", "Latest", body, refresh=300)
+
+
+def _plants_table(archive_dir: Path, pi: dict, now: datetime) -> str:
+    """Per plant: last watering (from the CSVs) and the next one (from the Pi's status)."""
+    last = archive.last_waterings(archive_dir)
+    plants = {p["name"]: p for p in pi.get("plants", []) if "name" in p}
+    names = list(plants) + sorted(n for n in last if n not in plants)
+    if not names:
+        return '<p class="muted">Nothing pulled from the Pi yet.</p>'
+    rows = []
+    for name in names:
+        row, info = last.get(name), plants.get(name, {})
+        when = _local(row["timestamp"]) if row else None
+        last_html = (f"{when:%a %d %b %H:%M} · {float(row['amount_ml']):.0f} ml"
+                     if when else '<span class="muted">never</span>')
+        due = _local(info.get("next_due"))
+        if due is None:
+            next_html = '<span class="muted">?</span>' if info else '<span class="muted">not scheduled</span>'
+        elif due <= now:
+            next_html = "<strong>due now</strong>"
+        else:
+            next_html = f"{due:%a %d %b %H:%M} ({_until(due, now)})"
+        plan = (f'{info["amount_ml"]:.0f} ml every {_every(info.get("every_hours"))}'
+                + (f' at {info["at"]}' if info.get("at") else "")) if info else ""
+        rows.append(f"<tr><td>{e(name)}</td><td>{last_html}</td><td>{next_html}</td>"
+                    f'<td class="muted">{e(plan)}</td></tr>')
+    return ("<table><tr><th>Plant</th><th>Last watered</th><th>Next</th><th>Schedule</th></tr>"
+            + "".join(rows) + "</table>")
+
+
+def _every(hours: float | None) -> str:
+    if not hours:
+        return "?"
+    if hours % 24 == 0:
+        days = int(hours // 24)
+        return "day" if days == 1 else f"{days} days"
+    return f"{hours:g} h"
 
 
 # ---------------------------------------------------------------------------
@@ -252,7 +336,7 @@ def _duration(seconds: float | None) -> str:
     return (f"{days} d " if days else "") + f"{hours} h {minutes} min"
 
 
-def render_server(settings: ServerSettings, info: system.SystemInfo) -> str:
+def _machine_cards(info: system.SystemInfo, disk_label: str) -> list[str]:
     cards = []
     load = " / ".join(f"{v:.2f}" for v in info.load) if info.load else "?"
     cards.append(
@@ -269,7 +353,7 @@ def render_server(settings: ServerSettings, info: system.SystemInfo) -> str:
         f'{_bar(mem_pct)}<div class="muted">{mem_pct or 0:.0f} % used{swap}</div></div>')
     disk_pct = _pct(info.disk_used, info.disk_total)
     cards.append(
-        f'<div class="card stat"><div class="muted">Disk (photo archive)</div>'
+        f'<div class="card stat"><div class="muted">{e(disk_label)}</div>'
         f'<div class="big">{_size(info.disk_total - info.disk_used if info.disk_total else None)} free</div>'
         f'{_bar(disk_pct, 80, 95)}<div class="muted">{_size(info.disk_used)} of '
         f'{_size(info.disk_total)} used · {e(info.disk_path or "?")}</div></div>')
@@ -277,22 +361,166 @@ def render_server(settings: ServerSettings, info: system.SystemInfo) -> str:
         f'<div class="card stat"><div class="muted">Up for</div>'
         f'<div class="big">{_duration(info.uptime_s)}</div>'
         f'<div class="muted">{e(info.hostname)}</div></div>')
+    return cards
 
+
+def _temperatures(info: system.SystemInfo) -> str:
     if info.temperatures:
         hottest = max(t.celsius for t in info.temperatures)
         rows = "".join(
             f'<tr><td>{e(t.chip)}</td><td>{e(t.label)}</td><td>{t.celsius:.0f} °C</td>'
             f'<td style="width:40%">{_bar(t.celsius, 70, 85)}</td></tr>'
             for t in info.temperatures)
-        temps = (f'<section><h2>Temperatures <span class="muted">(hottest {hottest:.0f} °C)</span>'
-                 f'</h2><div class="card stat"><table style="width:100%">'
-                 f'<tr><th>Sensor</th><th></th><th>Temp</th><th></th></tr>{rows}</table></div></section>')
-    else:
-        temps = '<section class="muted">No temperature sensors found.</section>'
+        return (f'<section><h3>Temperatures <span class="muted">(hottest {hottest:.0f} °C)</span>'
+                f'</h3><div class="card stat"><table style="width:100%">'
+                f'<tr><th>Sensor</th><th></th><th>Temp</th><th></th></tr>{rows}</table></div></section>')
+    return '<section class="muted">No temperature sensors found.</section>'
 
-    body = (f'<div class="grid">{"".join(cards)}</div>{temps}'
-            f'<p class="muted">Refreshes every 30 s.</p>')
-    return layout("Server", "Server", body, refresh=30)
+
+def _pi_section(pi: dict, now: datetime) -> str:
+    reported = _local(pi.get("generated"))
+    if not pi or reported is None:
+        return ('<section><h2>Pi</h2><div class="card empty muted">No status from the Pi yet. '
+                'It sends one after every watering check (every 15 min).</div></section>')
+    info = system.from_dict(pi.get("system") or {})
+    head = (f'<h2>Pi: {e(info.hostname)} <span class="muted">· reported {reported:%H:%M} '
+            f'({_ago(reported, now)})</span></h2>')
+    if now - reported > PI_STALE:
+        head += (f'<div class="warnbox">The Pi hasn\'t reported for {_ago(reported, now).replace(" ago", "")}. '
+                 'It may be off, offline, or the pull may be failing. The numbers below are from then.</div>')
+    for w in pi.get("warnings", []):
+        head += f'<div class="warnbox">Config warning: {e(w)}</div>'
+
+    cards = _machine_cards(info, "Disk (SD card)")
+    box = pi.get("outbox", {})
+    cards.append(
+        f'<div class="card stat"><div class="muted">Waiting on the Pi</div>'
+        f'<div class="big">{box.get("photos_waiting", "?")} photos</div>'
+        f'<div class="muted">{_size(box.get("bytes_waiting"))} not yet pulled by the server</div></div>')
+    lamp = pi.get("lamp")
+    if lamp:
+        cards.append(
+            f'<div class="card stat"><div class="muted">Lamp (by schedule)</div>'
+            f'<div class="big">{"on" if lamp.get("is_on") else "off"}</div>'
+            f'<div class="muted">on {e(lamp.get("on", "?"))} – off {e(lamp.get("off", "?"))}</div></div>')
+    photos = pi.get("photos", {})
+    nxt = [(kind, _local(when)) for kind, when in photos.get("next", {}).items()]
+    nxt += [(f'after watering ({p.get("plant", "?")})', _local(p.get("due")))
+            for p in photos.get("pending_after_watering", [])]
+    rows = "".join(f"<li>{e(kind)}: {when:%a %H:%M} ({_until(when, now)})</li>"
+                   for kind, when in sorted((k, w) for k, w in nxt if w) )
+    cards.append(f'<div class="card stat"><div class="muted">Next photos</div>'
+                 f'<ul class="plain">{rows or "<li>none planned</li>"}</ul></div>')
+    version = pi.get("version") or {}
+    if version:
+        cards.append(
+            f'<div class="card stat"><div class="muted">Code on the Pi</div>'
+            f'<div class="big">{e(version.get("commit", "?"))}</div>'
+            f'<div class="muted">{e(version.get("subject", ""))}'
+            f'{" · " + e(version["date"][:16].replace("T", " ")) if version.get("date") else ""}</div></div>')
+    return f'<section>{head}<div class="grid">{"".join(cards)}</div>{_temperatures(info)}</section>'
+
+
+def render_system(settings: ServerSettings, info: system.SystemInfo, pi: dict, now: datetime) -> str:
+    server = (f'<section><h2>Server: {e(info.hostname)}</h2>'
+              f'<div class="grid">{"".join(_machine_cards(info, "Disk (photo archive)"))}</div>'
+              f'{_temperatures(info)}</section>')
+    body = (f'{_pi_section(pi, now)}{server}'
+            f'<p class="muted">Refreshes every 30 s. The Pi\'s numbers update every 15 min.</p>')
+    return layout("System", "System", body, refresh=30)
+
+
+# ---------------------------------------------------------------------------
+# Waterings
+# ---------------------------------------------------------------------------
+WEEKS = 12
+
+
+def _week_start(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+def _weekly_chart(plant: str, mine: list[archive.Watering], weeks: list[date], top: float) -> str:
+    per_week = {w: [0.0, 0] for w in weeks}
+    for w in mine:
+        week = _week_start(w.when.date())
+        if week in per_week:
+            per_week[week][0] += w.amount_ml
+            per_week[week][1] += 1
+    peak = max(reversed(weeks), key=lambda w: per_week[w][0])   # ties: newest
+    cols = []
+    for week in weeks:
+        ml, n = per_week[week]
+        height = 100 * ml / top if top else 0
+        label = (f'<span class="v" style="bottom:calc({height:.1f}% + 2px)">{ml:.0f} ml</span>'
+                 if week == peak and ml else "")
+        tip = f"week of {week:%d %b}: {ml:.0f} ml ({n} watering{'s' if n != 1 else ''})"
+        cols.append(f'<div class="col" title="{e(tip)}">{label}'
+                    f'<div class="b" style="height:{height:.1f}%"></div></div>')
+    axis = (f'<div class="axis"><span>{weeks[0]:%d %b}</span>'
+            f'<span>week of {weeks[-1]:%d %b}</span></div>')
+    return (f'<div class="card stat"><h3>{e(plant)} <span class="muted">· ml per week</span></h3>'
+            f'<div class="weeks" role="img" aria-label="{e(plant)}: ml watered per week">'
+            f'{"".join(cols)}</div>{axis}</div>')
+
+
+def _figure(photo: archive.Photo | None, archive_dir: Path, what: str) -> str:
+    if photo is None:
+        return f'<figure><div class="none">no {what} photo</div><figcaption>{what}</figcaption></figure>'
+    src = "/" + photo.relative_to(archive_dir)
+    return (f'<figure><a href="{e(src)}"><img src="{e(src)}" loading="lazy" alt="{what} watering"></a>'
+            f'<figcaption>{what} · {photo.taken:%H:%M}</figcaption></figure>')
+
+
+def render_waterings(settings: ServerSettings, now: datetime, recent: int = 30) -> str:
+    history = archive.waterings(settings.archive_dir)
+    if not history:
+        return layout("Waterings", "Waterings",
+                      '<div class="card empty muted">No waterings pulled from the Pi yet.</div>')
+
+    plants = sorted({w.plant for w in history}, key=str.lower)
+    by_plant = {p: [w for w in history if w.plant == p] for p in plants}
+
+    # summary
+    rows = []
+    for plant in plants:
+        mine = by_plant[plant]
+        ml7 = sum(w.amount_ml for w in mine if now - w.when <= timedelta(days=7))
+        ml30 = sum(w.amount_ml for w in mine if now - w.when <= timedelta(days=30))
+        gaps = [(b.when - a.when).total_seconds() / 86400 for a, b in zip(mine, mine[1:])]
+        avg = f"{sum(gaps) / len(gaps):.1f} days" if gaps else "–"
+        rows.append(f"<tr><td>{e(plant)}</td><td>{len(mine)}</td><td>{ml7:.0f} ml</td>"
+                    f"<td>{ml30:.0f} ml</td><td>{avg}</td><td>{mine[-1].when:%a %d %b %H:%M}</td></tr>")
+    summary = ("<table><tr><th>Plant</th><th>Waterings</th><th>Last 7 days</th>"
+               "<th>Last 30 days</th><th>Avg. interval</th><th>Last</th></tr>"
+               + "".join(rows) + "</table>")
+
+    # ml per week, last WEEKS weeks, same scale for every plant
+    this_week = _week_start(now.date())
+    weeks = [this_week - timedelta(weeks=n) for n in range(WEEKS - 1, -1, -1)]
+    totals = [sum(w.amount_ml for w in by_plant[p] if _week_start(w.when.date()) == wk)
+              for p in plants for wk in weeks]
+    top = max(totals) if totals else 0
+    charts = "".join(_weekly_chart(p, by_plant[p], weeks, top) for p in plants)
+
+    # newest waterings with their before/after photos
+    cards = []
+    for w in reversed(history[-recent:]):
+        before, after = archive.watering_photos(settings.archive_dir, w)
+        cards.append(
+            f'<div class="card"><div class="pair">'
+            f'{_figure(before, settings.archive_dir, "before")}'
+            f'{_figure(after, settings.archive_dir, "after")}</div>'
+            f'<div class="caption"><span class="big">{e(w.plant)}</span>'
+            f'<span class="muted">{w.when:%a %d %b %H:%M} · {w.amount_ml:.0f} ml · '
+            f'{w.seconds:.1f} s on {e(w.pump)}</span></div></div>')
+
+    body = (f'<section style="margin-top:0"><h2>Per plant</h2>{summary}</section>'
+            f'<section><h2>Water per week <span class="muted">(last {WEEKS} weeks, hover a bar)</span></h2>'
+            f'<div class="grid">{charts}</div></section>'
+            f'<section><h2>Recent waterings <span class="muted">(newest first, before and 30 min after)'
+            f'</span></h2><div class="list">{"".join(cards)}</div></section>')
+    return layout("Waterings", "Waterings", body, refresh=300)
 
 
 # ---------------------------------------------------------------------------
@@ -321,8 +549,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(HTTPStatus.NOT_FOUND, "text/plain", b"no such day")
             else:
                 self._html(page)
-        elif path == "/server":
-            self._html(render_server(self.settings, system.gather(self.settings.archive_dir)))
+        elif path == "/waterings":
+            self._html(render_waterings(self.settings, datetime.now()))
+        elif path in ("/system", "/server"):
+            self._html(render_system(self.settings, system.gather(self.settings.archive_dir),
+                                     archive.pi_status(self.settings.archive_dir), datetime.now()))
         elif path == "/latest.jpg":
             photo = archive.latest_photo(self.settings.archive_dir)
             self._send_file(photo.path if photo else None, cache=False)

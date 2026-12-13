@@ -41,3 +41,23 @@ def latest_time_of_day(now: datetime, times: tuple[time, ...],
                   for d in (0, 1) for t in times]
     recent = [c for c in candidates if c <= now and now - c <= max_lateness]
     return max(recent, default=None)
+
+
+def next_slot(now: datetime, start: time, end: time, every: timedelta) -> datetime:
+    """The first slot after `now` (start, start+every, ... inside the daily window)."""
+    window = window_containing(now, start, end)
+    if window:
+        slot = latest_slot(now, start, end, every) + every
+        if slot < window[1]:
+            return slot
+    candidate = datetime.combine(now.date(), start)
+    while candidate <= now:
+        candidate += timedelta(days=1)
+    return candidate
+
+
+def next_time_of_day(now: datetime, times: tuple[time, ...]) -> datetime:
+    """The first of `times` after `now` (today or tomorrow)."""
+    today = [datetime.combine(now.date(), t) for t in sorted(times)]
+    later = [t for t in today if t > now]
+    return later[0] if later else today[0] + timedelta(days=1)

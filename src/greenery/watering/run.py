@@ -21,6 +21,7 @@ from greenery.common import outbox
 from greenery.common.config import Config, ConfigError, load_config
 from greenery.common.history import log_watering
 from greenery.common.paths import DEFAULT_CONFIG, DEFAULT_DATA
+from greenery.pi_status import write_status
 from greenery.common.state import AlreadyRunning, load_state, run_lock, save_state
 from greenery.watering.schedule import is_due, next_due
 
@@ -156,6 +157,8 @@ def main(argv: list[str] | None = None) -> int:
         log.warning("%s; skipping this run", e)
         return 1
 
+    if not args.dry_run:
+        write_status(config, args.data_dir, datetime.now())
     return 0
 
 

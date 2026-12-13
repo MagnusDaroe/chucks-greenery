@@ -1,6 +1,8 @@
 """Tests for the server: pulling (real rsync, a local folder stands in for the Pi)
 and the website. Run with:  python3 -m unittest discover tests"""
 
+import dataclasses
+import json
 import logging
 import shutil
 import sys
@@ -8,13 +10,14 @@ import tempfile
 import threading
 import unittest
 import urllib.request
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from greenery.common.config import ConfigError  # noqa: E402
-from greenery.server import archive, pull, system, web  # noqa: E402
+from greenery.common import system  # noqa: E402
+from greenery.server import archive, pull, web  # noqa: E402
 from greenery.server.settings import ServerSettings, load_server_settings  # noqa: E402
 
 logging.disable(logging.CRITICAL)
@@ -151,6 +154,103 @@ class ArchiveAndWebTests(unittest.TestCase):
             server.server_close()
 
 
+NOW = datetime(2026, 12, 13, 10, 0)
+
+
+def pi_status_json(generated: datetime) -> dict:
+    return {
+        "generated": generated.isoformat(),
+        "version": {"commit": "abc1234", "date": "2026-12-13T09:00:00+01:00", "subject": "config"},
+        "plants": [{"name": "chili", "pump": "pump1", "amount_ml": 250, "every_hours": 120,
+                    "at": "07:00", "last_watered": None, "next_due": "2026-12-13T09:30:00"},
+                   {"name": "The other plants", "pump": "pump2", "amount_ml": 150,
+                    "every_hours": 96, "at": "08:00", "last_watered": "2026-12-13T09:00:00",
+                    "next_due": "2026-12-17T08:00:00"}],
+        "lamp": {"on": "06:00", "off": "18:00", "is_on": True},
+        "photos": {"last": {}, "next": {"timelapse": "2026-12-13T11:00:00",
+                                        "health": "2026-12-13T12:00:00"},
+                   "pending_after_watering": [{"plant": "The other plants",
+                                               "due": "2026-12-13T09:30:00"}]},
+        "outbox": {"photos_waiting": 3, "bytes_waiting": 3 * 600_000},
+        "warnings": [],
+        "system": {"hostname": "escraftpi", "uptime_s": 7200, "cpu_percent": 12.0, "cores": 4,
+                   "load": [0.1, 0.2, 0.3], "mem_total": 4 << 30, "mem_used": 1 << 30,
+                   "swap_total": 0, "swap_used": 0, "disk_path": "/", "disk_total": 32 << 30,
+                   "disk_used": 8 << 30,
+                   "temperatures": [{"chip": "cpu_thermal", "label": "temp1", "celsius": 48.5}]},
+    }
+
+
+class PiStatusAndWateringsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.s = settings_for(self.root, self.root / "pi-repo")
+        a = self.s.archive_dir
+        img = a / "images" / "2026-12-13"
+        img.mkdir(parents=True)
+        for name in ["cam1_before-watering_the-other-plants_2026-12-13T08-59-58.jpg",
+                     "cam1_after-watering_the-other-plants_2026-12-13T09-30-00.jpg",
+                     "cam1_before-watering_chili_2026-12-13T07-00-00.jpg",   # other plant
+                     "cam1_after-watering_the-other-plants_2026-12-13T13-30-00.jpg"]:  # too late
+            (img / name).write_bytes(b"x")
+        tel = a / "telemetry" / "waterings"
+        tel.mkdir(parents=True)
+        (tel / "2026-12-04.csv").write_text(
+            "timestamp,plant,pump,amount_ml,seconds\n2026-12-04T08:00:01+01:00,The other plants,pump2,150,5.3\n")
+        (tel / "2026-12-13.csv").write_text(
+            "timestamp,plant,pump,amount_ml,seconds\n"
+            "2026-12-13T09:00:00+01:00,The other plants,pump2,150,5.3\n"
+            "garbage,row\n")
+        (a / "status").mkdir()
+        (a / "status" / "pi.json").write_text(json.dumps(pi_status_json(NOW - timedelta(minutes=5))))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_waterings_and_photo_matching(self):
+        history = archive.waterings(self.s.archive_dir)
+        self.assertEqual([(w.when, w.amount_ml) for w in history],
+                         [(datetime(2026, 12, 4, 8, 0, 1), 150.0), (datetime(2026, 12, 13, 9, 0), 150.0)])
+        before, after = archive.watering_photos(self.s.archive_dir, history[-1])
+        self.assertEqual(before.taken, datetime(2026, 12, 13, 8, 59, 58))
+        self.assertEqual(after.taken, datetime(2026, 12, 13, 9, 30))
+        self.assertEqual(archive.watering_photos(self.s.archive_dir, history[0]), (None, None))
+
+    def test_waterings_page(self):
+        page = web.render_waterings(self.s, NOW)
+        self.assertIn("<td>The other plants</td><td>2</td><td>150 ml</td><td>300 ml</td>"
+                      "<td>9.0 days</td>", page)
+        self.assertIn("cam1_after-watering_the-other-plants_2026-12-13T09-30-00.jpg", page)
+        self.assertNotIn("T13-30-00", page)
+        self.assertIn("no before photo", page)                 # the 4 Dec watering
+        self.assertIn("week of 07 Dec: 150 ml (1 watering)", page)
+        self.assertIn("week of 30 Nov: 150 ml (1 watering)", page)
+        self.assertIn("week of 23 Nov: 0 ml (0 waterings)", page)
+        empty = settings_for(self.root / "other", Path("/x"))
+        self.assertIn("No waterings pulled", web.render_waterings(empty, NOW))
+
+    def test_latest_shows_next_watering(self):
+        page = web.render_page(self.s, self.root / "data", NOW)
+        self.assertIn("<strong>due now</strong>", page)              # chili, 09:30 < 10:00
+        self.assertIn("Thu 17 Dec 08:00 (in 3 days)", page)
+        self.assertIn("150 ml every 4 days at 08:00", page)
+        self.assertIn("The Pi last reported", page)
+        self.assertNotIn("longer ago than expected", page)
+
+    def test_system_page_with_pi(self):
+        pi = archive.pi_status(self.s.archive_dir)
+        info = system.gather(self.root, cpu_interval=0)
+        page = web.render_system(self.s, info, pi, NOW)
+        for text in ("Pi: escraftpi", "48 °C", "3 photos", "abc1234", "on 06:00", "Disk (SD card)",
+                     "after watering (The other plants)", "timelapse: Sun 11:00 (in 1 h)"):
+            self.assertIn(text, page)
+        self.assertNotIn("hasn't reported", page)
+        stale = web.render_system(self.s, info, pi, NOW + timedelta(hours=2))
+        self.assertIn("hasn't reported", stale)
+        self.assertEqual(archive.pi_status(self.root / "nothing"), {})
+
+
 class TimelapsePageTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -224,9 +324,12 @@ class SystemTests(unittest.TestCase):
         self.assertEqual([(t.chip, t.label, t.celsius) for t in info.temperatures],
                          [("coretemp", "Package id 0", 45.0), ("nvme", "temp1", 33.9)])
         self.assertIsNotNone(info.disk_total)
-        page = web.render_server(settings_for(Path(self.tmp.name), Path("/x")), info)
+        page = web.render_system(settings_for(Path(self.tmp.name), Path("/x")), info, {},
+                                 datetime.now())
         self.assertIn("Package id 0", page)
         self.assertIn("1 h 1 min", page)
+        self.assertIn("No status from the Pi yet", page)
+        self.assertEqual(system.from_dict(json.loads(json.dumps(dataclasses.asdict(info)))), info)
 
     def test_thermal_zone_fallback(self):
         zone = self.sys / "class" / "thermal" / "thermal_zone0"

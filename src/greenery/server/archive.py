@@ -8,10 +8,13 @@
 from __future__ import annotations
 
 import csv
+import json
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
+
+from greenery.common.outbox import slugify
 
 # cam1_before-watering_the-other-plants_2026-12-13T08-00-00(-1).jpg
 _NAME = re.compile(
@@ -92,3 +95,63 @@ def photos_on(archive: Path, day: str, kind: str | None = None) -> list[Photo]:
     photos = [p for p in map(parse_photo, folder.glob("*.jpg"))
               if p and (kind is None or p.kind == kind)]
     return sorted(photos, key=lambda p: (p.taken, p.path.name))
+
+
+# ---------------------------------------------------------------------------
+# Pi status and waterings (for the website)
+# ---------------------------------------------------------------------------
+def pi_status(archive: Path) -> dict:
+    """The Pi's latest status snapshot (see greenery/pi_status.py), or {}."""
+    path = archive / "status" / "pi.json"
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+@dataclass(frozen=True)
+class Watering:
+    when: datetime         # Pi local time
+    plant: str
+    pump: str
+    amount_ml: float
+    seconds: float
+
+
+def waterings(archive: Path) -> list[Watering]:
+    """Every watering in the archive, oldest first."""
+    folder = archive / "telemetry" / "waterings"
+    out: list[Watering] = []
+    if not folder.is_dir():
+        return out
+    for path in sorted(folder.glob("*.csv")):
+        with path.open(newline="") as f:
+            for row in csv.DictReader(f):
+                try:
+                    out.append(Watering(
+                        # the CSV stores the Pi's offset; photo names use Pi wall-clock time
+                        when=datetime.fromisoformat(row["timestamp"]).replace(tzinfo=None),
+                        plant=row["plant"], pump=row["pump"],
+                        amount_ml=float(row["amount_ml"]), seconds=float(row["seconds"])))
+                except (KeyError, ValueError):
+                    continue
+    return sorted(out, key=lambda w: w.when)
+
+
+def watering_photos(archive: Path, w: Watering) -> tuple[Photo | None, Photo | None]:
+    """The before- and after-watering photos belonging to a watering, if any.
+
+    before: taken up to 5 min before the pump started (or a minute after, clock jitter)
+    after:  the first after-watering photo of that plant within 3 h
+    """
+    slug = slugify(w.plant)
+    candidates = []
+    for day in {w.when.date(), (w.when + timedelta(hours=3)).date()}:
+        candidates += photos_on(archive, day.isoformat())
+    mine = [p for p in candidates if p.plant == slug]
+    before = [p for p in mine if p.kind == "before-watering"
+              and -timedelta(minutes=5) <= p.taken - w.when <= timedelta(minutes=1)]
+    after = [p for p in mine if p.kind == "after-watering"
+             and timedelta(0) < p.taken - w.when <= timedelta(hours=3)]
+    return (max(before, key=lambda p: p.taken, default=None),
+            min(after, key=lambda p: p.taken, default=None))

@@ -1,4 +1,4 @@
-"""How the server is doing: CPU, memory, temperatures, disk, uptime.
+"""How a machine is doing: CPU, memory, temperatures, disk, uptime.
 
 Reads /proc and /sys directly (Linux only), so no extra packages are needed.
 Every reading is optional: a missing file just leaves that value out.
@@ -137,3 +137,14 @@ def gather(disk_path: Path, proc: Path = PROC, sys_dir: Path = SYS,
 
     info.temperatures = temperatures(sys_dir)
     return info
+
+
+def from_dict(data: dict) -> SystemInfo:
+    """Rebuild a SystemInfo from dataclasses.asdict() output (e.g. the Pi's status JSON)."""
+    known = {f for f in SystemInfo.__dataclass_fields__}
+    values = {k: v for k, v in data.items() if k in known}
+    values.setdefault("hostname", "?")
+    if values.get("load") is not None:
+        values["load"] = tuple(values["load"])
+    values["temperatures"] = [Temperature(**t) for t in values.get("temperatures") or []]
+    return SystemInfo(**values)

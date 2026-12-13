@@ -16,7 +16,9 @@ from greenery.camera import framing, photos  # noqa: E402
 from greenery.common.config import ConfigError, parse_config  # noqa: E402
 from greenery.camera.fake_camera import FakeCamera  # noqa: E402
 from greenery.common.history import WATERING_FIELDS, append_row  # noqa: E402
-from greenery.camera.schedule import latest_slot, latest_time_of_day, window_containing  # noqa: E402
+from greenery.camera.schedule import (latest_slot, latest_time_of_day, next_slot,  # noqa: E402
+                                      next_time_of_day, window_containing)
+from greenery.pi_status import build_status, status_path, write_status  # noqa: E402
 
 logging.disable(logging.CRITICAL)  # keep test output clean
 
@@ -293,3 +295,44 @@ class OutboxTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NextPhotoTests(unittest.TestCase):
+    def test_next_slot(self):
+        six, eighteen, hour = time(6), time(18), timedelta(hours=1)
+        self.assertEqual(next_slot(D(10, 20), six, eighteen, hour), D(11))
+        self.assertEqual(next_slot(D(11), six, eighteen, hour), D(12))      # strictly after
+        self.assertEqual(next_slot(D(17, 30), six, eighteen, hour), D(6, day=14))
+        self.assertEqual(next_slot(D(3), six, eighteen, hour), D(6))
+        self.assertEqual(next_slot(D(20), six, eighteen, hour), D(6, day=14))
+
+    def test_next_time_of_day(self):
+        at = (time(16), time(8), time(12))
+        self.assertEqual(next_time_of_day(D(9), at), D(12))
+        self.assertEqual(next_time_of_day(D(12), at), D(16))
+        self.assertEqual(next_time_of_day(D(17), at), D(8, day=14))
+
+
+class PiStatusTests(unittest.TestCase):
+    def test_build_and_write(self):
+        config = parse_config(config_dict())
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "state.json").write_text('{"last_watered": {"chili": "2026-12-12T07:00:00"}}')
+            img = outbox.outbox_dir(data) / "images" / "2026-12-13"
+            img.mkdir(parents=True)
+            (img / "cam1_timelapse_2026-12-13T09-00-00.jpg").write_bytes(b"12345")
+            s = build_status(config, data, D(10, 20))
+            plants = {p["name"]: p for p in s["plants"]}
+            self.assertTrue(plants["chili"]["next_due"].startswith("2026-12-14T07:00:00"))
+            self.assertIsNone(plants["basil"]["last_watered"])
+            self.assertEqual(plants["basil"]["every_hours"], 48)
+            self.assertTrue(s["photos"]["next"]["timelapse"].startswith("2026-12-13T11:00:00"))
+            self.assertTrue(s["photos"]["next"]["health"].startswith("2026-12-13T12:00:00"))
+            self.assertEqual(s["outbox"], {"photos_waiting": 1, "bytes_waiting": 5})
+            self.assertTrue(s["lamp"]["is_on"])
+            self.assertIn("hostname", s["system"])
+
+            write_status(config, data, D(10, 20))
+            self.assertIn('"generated"', status_path(data).read_text())
+            write_status(None, data, D(10, 20))      # broken input: logs, never raises

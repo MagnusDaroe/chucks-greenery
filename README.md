@@ -15,7 +15,8 @@ src/
 ├── pull.py               server: pull the Pi's outbox into the archive
 ├── web.py                server: the website
 └── greenery/
-    ├── common/           config, state files + locks, outbox paths, CSV logs
+    ├── common/           config, state files + locks, outbox paths, CSV logs, system stats
+    ├── pi_status.py      the Pi's status snapshot for the website (outbox/status/pi.json)
     ├── watering/         pumps, watering schedule, the check, --status, dispense
     ├── camera/           Pi camera, photo schedule, timelapse/health/watering photos
     └── server/           pull from the Pi, read the archive, website
@@ -55,6 +56,8 @@ journalctl -u greenery-pull.service   # pull log (also greenery-web)
 The website is at `http://<server>:8080` (port in `config/server.toml`), reachable from
 any device in the same Tailscale network:
 
-- `/` latest photo with its date, last watering per plant, last pull
+- `/` latest photo with its date; per plant the last and next watering; last pull
 - `/timelapse` play a day's timelapse photos (pick the day; arrow keys step, space plays)
-- `/server` CPU, memory, temperatures, archive disk space, uptime
+- `/waterings` per-plant totals, ml per week, and each watering's before/after photos
+- `/system` the Pi (from the status it sends every 15 min: next photos, photos waiting,
+  SD card, temps, code version) and the server (CPU, memory, temps, archive disk, uptime)
