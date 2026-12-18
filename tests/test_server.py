@@ -286,7 +286,33 @@ class HealthTests(unittest.TestCase):
         self.assertIn('<div class="n">82</div>', page)                 # the newest photo, 10:00
         self.assertIn("+10", page)                                     # 82 vs 72 a week earlier
         self.assertIn("Counted by round 002", page)
-        self.assertIn("Sat 12 Dec: 82 leaves (median of 3 photos, 80-90), 1 fruit, leaf area 17.2 %", page)
+        self.assertIn("Sat 12 Dec: 82 leaves counted (median of 3 photos, 80-90), 1 fruit, leaf area 17.2 %", page)
+        self.assertNotIn("estimated", page)                            # no calibration file yet
+        self.assertIn("Chuck-vision", page)                            # the switch (off until clicked)
+
+    def test_estimate_from_test_set(self):
+        cal = {"model": "r002-aaaa1111", "photos": 7,
+               "leaves": {"factor": 1.5, "low": 1.25, "high": 1.75, "reliable": True}}
+        (self.root / "calibration.json").write_text(json.dumps(cal))
+        page = web.render_page(self.s, self.root / "data", datetime(2026, 12, 12, 11, 0))
+        self.assertIn("≈ 123</div>", page)                            # 82 × 1.5
+        self.assertIn("leaves estimated (102-144)", page)
+        self.assertIn("estimated 123 real (102-144)", page)            # tooltip
+        self.assertIn('class="estline"', page)
+        cal["model"] = "r001-old"                                      # made for another model: not used
+        (self.root / "calibration.json").write_text(json.dumps(cal))
+        self.assertNotIn("estimated", web.render_page(self.s, self.root / "data", datetime(2026, 12, 12, 11, 0)))
+
+    def test_outlines(self):
+        out = self.root / "outlines" / "2026-12-12"
+        out.mkdir(parents=True)
+        (self.root / "outlines" / "classes.json").write_text('["fruit", "leaf"]')
+        (out / "d.txt").write_text("1 0.1 0.1 0.3 0.1 0.3 0.3\n0 0.5 0.5 0.6 0.5 0.6 0.6\nbad line\n")
+        got = health.outlines(self.csv, "2026-12-12/d.jpg")
+        self.assertEqual(got, {"leaf": ["0.1000,0.1000 0.3000,0.1000 0.3000,0.3000"],
+                               "fruit": ["0.5000,0.5000 0.6000,0.5000 0.6000,0.6000"]})
+        self.assertIsNone(health.outlines(self.csv, "2026-12-12/missing.jpg"))
+        self.assertIsNone(health.outlines(self.csv, "../counts.jpg"))         # no escaping the folder
 
     def test_recount_in_progress_and_missing_file(self):
         self.csv.write_text(COUNTS_CSV + "2026-12-12/g.jpg,2026-12-12T11:00:00,cam1,timelapse,95,1,18,r003-bbbb2222,y\n")

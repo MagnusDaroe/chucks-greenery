@@ -127,6 +127,24 @@ STYLE = """
   .trend .hit { stroke: rgba(0,0,0,0); stroke-width: 26; pointer-events: stroke; }
   .trend .pt:hover .dot { stroke-width: 11; } .trend .pt:hover .ring { stroke-width: 15; }
   details summary { cursor: pointer; color: #3d6b2f; margin-top: .5rem; }
+  .trend .estrange { fill: #a8641c; opacity: .12; }
+  .trend .estline { fill: none; stroke: #a8641c; stroke-width: 2; stroke-dasharray: 6 4; }
+  .trend .estdot { stroke: #a8641c; stroke-width: 6; }
+  .legend { display: flex; gap: 1.2rem; flex-wrap: wrap; font-size: .8rem; color: #5d6b58; margin: .25rem 0 0; }
+  .legend i { display: inline-block; width: 18px; height: 0; border-top: 2px solid #3d6b2f;
+              vertical-align: middle; margin-right: .35rem; }
+  .legend i.est { border-top: 2px dashed #a8641c; }
+  /* Chuck-vision: the model's leaf/fruit outlines over a photo (off by default) */
+  .cv { position: relative; }
+  .cv svg.cvo { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .cv svg.cvo polygon { vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+  .cv svg.cvo .leaf { fill: rgba(255, 225, 77, .16); stroke: #ffe14d; stroke-width: 1.5; }
+  .cv svg.cvo .fruit { fill: rgba(255, 63, 164, .28); stroke: #ff3fa4; stroke-width: 2.5; }
+  .cvsw { display: inline-flex; gap: .4rem; align-items: center; cursor: pointer; font-weight: 600; color: #3d6b2f; }
+  .cvsw input { accent-color: #3d6b2f; width: 1.1rem; height: 1.1rem; }
+  .cv-info { font-size: .85rem; }
+  .cv-info .sw { display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; vertical-align: -1px; margin: 0 .25rem 0 .5rem; }
+  .cv-info .sw.leaf { background: #ffe14d; } .cv-info .sw.fruit { background: #ff3fa4; }
   .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; }
 """
 
@@ -194,12 +212,14 @@ def _label(photo: archive.Photo) -> str:
 def render_page(settings: ServerSettings, data_dir: Path, now: datetime) -> str:
     photo = archive.latest_photo(settings.archive_dir)
     if photo:
+        vision = settings.vision_counts is not None
         photo_html = (
-            f'<div class="card"><a href="/{e(photo.relative_to(settings.archive_dir))}">'
-            f'<img src="/latest.jpg?{photo.taken:%Y%m%d%H%M%S}" alt="Latest photo"></a>'
+            f'<div class="card"><div class="cv" data-photo="{e(_photo_key(photo, settings.archive_dir))}">'
+            f'<a href="/{e(photo.relative_to(settings.archive_dir))}">'
+            f'<img src="/latest.jpg?{photo.taken:%Y%m%d%H%M%S}" alt="Latest photo"></a></div>'
             f'<div class="caption"><span class="big">{photo.taken:%A %d %B %Y, %H:%M}</span>'
             f'<span class="muted">{e(_label(photo))} · {e(photo.camera)} · {_ago(photo.taken, now)}</span>'
-            f'</div></div>')
+            f'</div>{f"<div class=caption>{CV_SWITCH}</div><script>{CV_JS}</script>" if vision else ""}</div>')
     else:
         photo_html = '<div class="card empty muted">No photos pulled from the Pi yet.</div>'
 
@@ -240,10 +260,14 @@ def _nice_top(value: float) -> int:
     return int(value) + 1
 
 
-def _trend_svg(days: list[health.Day], camera: str) -> str:
-    """Daily median leaf count as a line, the day's lowest-highest count as a band behind it."""
+def _trend_svg(days: list[health.Day], camera: str, est: dict | None = None) -> str:
+    """Daily median leaf count as a line, the day's lowest-highest count as a band behind it.
+
+    est (from the test set): a dashed line at median × factor, its band median × low .. × high.
+    """
     w, h, left, right, top, bottom = 640, 170, 6, 6, 18, 4   # axis text is HTML: readable on a phone too
-    ymax = _nice_top(max(d.high for d in days) * 1.1)
+    peak = max(max(d.high for d in days), max(d.leaves for d in days) * est["high"] if est else 0)
+    ymax = _nice_top(peak * 1.1)
     first, last = days[0].day.toordinal(), days[-1].day.toordinal()
     span = max(last - first, 1)
     def X(d: health.Day) -> float:
@@ -259,11 +283,25 @@ def _trend_svg(days: list[health.Day], camera: str) -> str:
         band = f'<polygon class="range" points="{" ".join(pts)}"/>'
     line = (f'<polyline class="line" points="{" ".join(f"{X(d):.1f},{Y(d.leaves):.1f}" for d in days)}"/>'
             if len(days) > 1 else "")
+    est_svg = ""
+    if est:
+        if len(days) > 1:
+            pts = ([f"{X(d):.1f},{Y(d.leaves * est['high']):.1f}" for d in days]
+                   + [f"{X(d):.1f},{Y(d.leaves * est['low']):.1f}" for d in reversed(days)])
+            est_svg = (f'<polygon class="estrange" points="{" ".join(pts)}"/>'
+                       f'<polyline class="estline" points="'
+                       f'{" ".join(f"{X(d):.1f},{Y(d.leaves * est["factor"]):.1f}" for d in days)}"/>')
+        else:
+            d = days[0]
+            est_svg = (f'<line class="estdot" x1="{X(d):.1f}" y1="{Y(d.leaves * est["factor"]):.1f}" '
+                       f'x2="{X(d):.1f}" y2="{Y(d.leaves * est["factor"]):.1f}"/>')
     dots = []
     for d in days:
         area = f", leaf area {d.leaf_area:.1f} %" if d.leaf_area is not None else ""
-        tip = (f"{d.day:%a %d %b}: {d.leaves:.0f} leaves (median of {d.photos} photo{'s' if d.photos != 1 else ''}, "
-               f"{d.low}-{d.high}), {d.fruit:.0f} fruit{area}")
+        guess = (f"; estimated {d.leaves * est['factor']:.0f} real "
+                 f"({d.leaves * est['low']:.0f}-{d.leaves * est['high']:.0f})" if est else "")
+        tip = (f"{d.day:%a %d %b}: {d.leaves:.0f} leaves counted (median of {d.photos} photo{'s' if d.photos != 1 else ''}, "
+               f"{d.low}-{d.high}){guess}, {d.fruit:.0f} fruit{area}")
         # zero-length round-capped lines: stay round when the chart stretches to the screen width
         at = f'x1="{X(d):.1f}" y1="{Y(d.leaves):.1f}" x2="{X(d):.1f}" y2="{Y(d.leaves):.1f}"'
         dots.append(f'<g class="pt"><title>{e(tip)}</title><line class="hit" {at}/>'
@@ -272,7 +310,7 @@ def _trend_svg(days: list[health.Day], camera: str) -> str:
             if len(days) > 1 else f'<div class="axis" style="justify-content:center"><span>{days[0].day:%d %b}</span></div>')
     return (f'<div class="trendbox"><svg class="trend" viewBox="0 0 {w} {h}" preserveAspectRatio="none" role="img" '
             f'aria-label="{e(camera)}: leaves counted per day, {days[0].day:%d %b} to {days[-1].day:%d %b}">'
-            f'{grid}{band}{line}{"".join(dots)}</svg>{ylabels}</div>{xlab}')
+            f'{grid}{est_svg}{band}{line}{"".join(dots)}</svg>{ylabels}</div>{xlab}')
 
 
 def _health_section(settings: ServerSettings, now: datetime) -> str:
@@ -295,26 +333,41 @@ def _health_section(settings: ServerSettings, now: datetime) -> str:
         else:
             change_html = '<div class="n">–</div><div class="l">change over a week: needs 7 days of counts</div>'
         area = f"{latest.leaf_area:.1f} %" if latest.leaf_area is not None else "–"
+        cal = health.calibration(settings.vision_counts)
+        models = {c.model for c in counts}
+        est = None
+        if cal and cal.get("model") == latest.model and len(models) == 1:
+            leaves_cal = cal.get("leaves") or {}
+            if leaves_cal.get("factor") and leaves_cal.get("reliable"):
+                est = leaves_cal
         tiles = (f'<div class="tiles">'
                  f'<div class="tile"><div class="n">{latest.leaves}</div>'
                  f'<div class="l">leaves · {latest.taken:%d %b %H:%M} ({_ago(latest.taken, now)})</div></div>'
+                 + (f'<div class="tile"><div class="n">≈ {latest.leaves * est["factor"]:.0f}</div>'
+                    f'<div class="l">leaves estimated ({latest.leaves * est["low"]:.0f}-{latest.leaves * est["high"]:.0f}): '
+                    f'on the {cal["photos"]} hand-labelled test photos the model counts {100 / est["factor"]:.0f} % of the leaves</div></div>'
+                    if est else "") +
                  f'<div class="tile"><div class="n">{latest.fruit}</div><div class="l">fruit</div></div>'
                  f'<div class="tile"><div class="n">{area}</div><div class="l">of the photo is leaf</div></div>'
                  f'<div class="tile">{change_html}</div></div>')
         rows = "".join(f"<tr><td>{d.day:%a %d %b}</td><td>{d.leaves:.0f}</td><td>{d.low}-{d.high}</td>"
+                       + (f"<td>≈ {d.leaves * est['factor']:.0f}</td>" if est else "") +
                        f"<td>{d.fruit:.0f}</td><td>{'' if d.leaf_area is None else f'{d.leaf_area:.1f} %'}</td>"
                        f"<td>{d.photos}</td></tr>" for d in reversed(days))
-        table = ('<details><summary>Per day</summary><table><tr><th>Day</th><th>Leaves (median)</th>'
-                 '<th>Range</th><th>Fruit</th><th>Leaf area</th><th>Photos</th></tr>' + rows + '</table></details>')
-        models = {c.model for c in counts}
+        table = ('<details><summary>Per day</summary><table><tr><th>Day</th><th>Leaves counted (median)</th>'
+                 '<th>Range</th>' + ('<th>Estimated real</th>' if est else '') +
+                 '<th>Fruit</th><th>Leaf area</th><th>Photos</th></tr>' + rows + '</table></details>')
         model_note = (" A better model was just promoted: the counts are being redone."
                       if len(models) > 1 else f" Counted by {e(health.model_label(latest.model))}.")
         watching = plants.get(camera)
         title = f'{e(camera)} <span class="muted">· {e(", ".join(watching))}</span>' if watching else e(camera)
         cards.append(
             f'<div class="card stat"><h3>{title}</h3>{tiles}'
-            f'<h3><span class="muted">Leaves per day: median line, lowest-highest band</span></h3>'
-            f'{_trend_svg(days, camera)}{table}'
+            f'<h3><span class="muted">Leaves per day</span></h3>'
+            f'<div class="legend"><span><i></i>counted (daily median; band = the day\'s lowest-highest)</span>'
+            + (f'<span><i class="est"></i>estimated real (counted × {est["factor"]:.2f}; band = '
+               f'× {est["low"]:.2f}-{est["high"]:.2f}, from the test set)</span>' if est else '') +
+            f'</div>{_trend_svg(days, camera, est)}{table}'
             f'<p class="muted" style="font-size:.85rem;margin:.5rem 0 0">Counts everything the camera sees.'
             f'{model_note} Every photo is counted again whenever a better model is promoted.</p></div>')
     return f'<section><h2>Plant health</h2>{"".join(cards)}</section>'
@@ -360,6 +413,51 @@ def _every(hours: float | None) -> str:
 # ---------------------------------------------------------------------------
 # Timelapse of one day
 # ---------------------------------------------------------------------------
+CV_JS = """
+// Chuck-vision: draw the model's outlines over photos in a .cv box. Off by default, remembered per browser.
+const CV = {on: localStorage.getItem('chuckVision') === '1', cache: new Map()};
+function cvGet(key) {
+  if (!CV.cache.has(key))
+    CV.cache.set(key, fetch('/outlines/' + key.replace(/\\.jpg$/, '.json'))
+      .then(r => r.ok ? r.json() : null).catch(() => null));
+  return CV.cache.get(key);
+}
+function cvInfo(html) { document.querySelectorAll('.cv-info').forEach(el => el.innerHTML = html); }
+async function cvShow(box, key) {
+  box.dataset.photo = key;
+  let svg = box.querySelector('svg.cvo');
+  if (!CV.on) { if (svg) svg.remove(); cvInfo(''); return; }
+  const d = await cvGet(key);
+  if (box.dataset.photo !== key || !CV.on) return;          // a newer frame was asked for meanwhile
+  if (!svg) {
+    svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'cvo'); svg.setAttribute('viewBox', '0 0 1 1');
+    svg.setAttribute('preserveAspectRatio', 'none'); box.appendChild(svg);
+  }
+  if (!d) { svg.innerHTML = ''; cvInfo('no outlines for this photo yet'); return; }
+  svg.innerHTML = ['leaf', 'fruit'].map(k => (d[k] || []).map(p => '<polygon class="' + k + '" points="' + p + '"/>').join('')).join('');
+  cvInfo('<span class="sw leaf"></span>' + d.leaf.length + ' leaves<span class="sw fruit"></span>' + d.fruit.length + ' fruit');
+}
+document.querySelectorAll('.cv-on').forEach(sw => {
+  sw.checked = CV.on;
+  sw.onchange = () => {
+    CV.on = sw.checked; localStorage.setItem('chuckVision', CV.on ? '1' : '0');
+    document.querySelectorAll('.cv-on').forEach(o => o.checked = CV.on);
+    document.querySelectorAll('.cv[data-photo]').forEach(b => cvShow(b, b.dataset.photo));
+  };
+});
+document.querySelectorAll('.cv[data-photo]').forEach(b => cvShow(b, b.dataset.photo));
+"""
+
+CV_SWITCH = ('<label class="cvsw" title="Show the leaves and fruit the model finds">'
+             '<input type="checkbox" class="cv-on"> Chuck-vision</label><span class="cv-info muted"></span>')
+
+
+def _photo_key(photo: archive.Photo, archive_dir: Path) -> str:
+    """'images/2026-12-14/x.jpg' → '2026-12-14/x.jpg' (how the vision repo names its outlines)."""
+    return photo.relative_to(archive_dir).split("/", 1)[1]
+
+
 PLAYER_JS = """
 const frames = FRAMES;
 const img = document.getElementById('frame'), pos = document.getElementById('pos'),
@@ -370,6 +468,7 @@ frames.forEach(f => { const p = new Image(); p.src = f.src; });   // preload
 function show(n) {
   i = (n + frames.length) % frames.length;
   img.src = frames[i].src; pos.value = i;
+  if (window.cvShow) cvShow(document.getElementById('framebox'), frames[i].key);
   when.textContent = frames[i].time + '  (' + (i + 1) + '/' + frames.length + ')';
 }
 function stop() { clearInterval(timer); timer = null; play.textContent = '▶ Play'; }
@@ -423,18 +522,20 @@ def render_timelapse(settings: ServerSettings, day: str | None) -> str | None:
         return layout("Timelapse", "Timelapse",
                       nav + '<div class="card empty muted">No timelapse photos on this day.</div>')
 
-    data = [{"src": "/" + p.relative_to(settings.archive_dir), "time": f"{p.taken:%H:%M}"}
-            for p in frames]
+    data = [{"src": "/" + p.relative_to(settings.archive_dir), "time": f"{p.taken:%H:%M}",
+             "key": _photo_key(p, settings.archive_dir)} for p in frames]
     script = PLAYER_JS.replace("FRAMES", json.dumps(data).replace("</", "<\\/"))
-    body = (f'{nav}<div class="card"><img id="frame" alt="Timelapse frame">'
+    vision = settings.vision_counts is not None
+    body = (f'{nav}<div class="card"><div class="cv" id="framebox"><img id="frame" alt="Timelapse frame"></div>'
             f'<div class="controls"><button id="play">▶ Play</button>'
             f'<input id="pos" type="range" min="0" max="{len(frames) - 1}" value="0">'
             f'<span id="when" class="muted"></span>'
             f'<select id="speed" title="frames per second">'
             f'<option value="1">1 / s</option><option value="2" selected>2 / s</option>'
             f'<option value="5">5 / s</option><option value="10">10 / s</option></select>'
+            f'{CV_SWITCH if vision else ""}'
             f'</div></div><p class="muted">← → step through, space plays/pauses.</p>'
-            f'<script>{script}</script>')
+            f'<script>{CV_JS if vision else ""}{script}</script>')
     return layout(f"Timelapse {day}", "Timelapse", body)
 
 
@@ -820,6 +921,12 @@ class Handler(BaseHTTPRequestHandler):
         elif path in ("/system", "/server"):
             self._html(render_system(self.settings, system.gather(self.settings.archive_dir),
                                      archive.pi_status(self.settings.archive_dir), datetime.now()))
+        elif path.startswith("/outlines/") and path.endswith(".json"):
+            found = health.outlines(self.settings.vision_counts, path[len("/outlines/"):-len(".json")] + ".jpg")
+            if found is None:
+                self._send(HTTPStatus.NOT_FOUND, "application/json", b"null")
+            else:
+                self._send(HTTPStatus.OK, "application/json", json.dumps(found).encode(), cache=False)
         elif path == "/latest.jpg":
             photo = archive.latest_photo(self.settings.archive_dir)
             self._send_file(photo.path if photo else None, cache=False)
