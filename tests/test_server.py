@@ -337,6 +337,60 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(health.model_label("medium_opensource-4e19fc5d"), "medium_opensource")
 
 
+class GrowthTests(unittest.TestCase):
+    SQUARE = [(0.1, 0.1), (0.3, 0.1), (0.3, 0.3), (0.1, 0.3)]          # 4 % of the photo
+
+    def test_area_histogram_and_median(self):
+        self.assertAlmostEqual(health.polygon_area(self.SQUARE), 4.0)
+        tiny = [(0.5, 0.5), (0.52, 0.5), (0.52, 0.52), (0.5, 0.52)]       # 0.04 %
+        hist = health.size_histogram([[self.SQUARE, tiny], [tiny]])        # 2 photos
+        self.assertEqual(hist[1], 1.0)                                     # 0.0354-0.05 %: 2 leaves / 2 photos
+        self.assertEqual(hist[-1], 0.5)                                    # 4 % → the last bin
+        self.assertAlmostEqual(health.median_size([[self.SQUARE, tiny], [tiny]]), 0.04)
+
+    def test_coverage_centre_and_changes(self):
+        cover = health.coverage([[self.SQUARE], []], w=10, h=10)           # 1 of 2 photos
+        self.assertEqual(cover[1][1], 0.5)
+        self.assertEqual(cover[5][5], 0.0)
+        self.assertEqual(sum(v > 0 for row in cover for v in row), 4)      # cells 1-2 × 1-2
+        cx, cy = health.centre(cover)
+        self.assertAlmostEqual(cx, 0.2); self.assertAlmostEqual(cy, 0.2)
+        right = [(0.6, 0.1), (0.9, 0.1), (0.9, 0.4), (0.6, 0.4)]
+        new, gone = health.changes(health.coverage([[right]], 20, 20), health.coverage([[self.SQUARE]], 20, 20))
+        self.assertTrue(new[5][15]); self.assertFalse(new[4][4])
+        self.assertTrue(gone[4][4])
+        speck = [[False] * 5 for _ in range(5)]; speck[2][2] = True
+        self.assertFalse(any(map(any, health.drop_specks(speck))))
+
+    def test_growth_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "outlines").mkdir()
+            (root / "outlines" / "classes.json").write_text('["fruit", "leaf"]')
+            rows = []
+            for day, x in (("2026-12-05", 0.1), ("2026-12-12", 0.5)):
+                (root / "outlines" / day).mkdir()
+                for hour in (10, 12):
+                    name = f"cam1_timelapse_{day}T{hour}-00-00"
+                    pts = [(x, .1), (x + .3, .1), (x + .3, .4), (x, .4)]
+                    (root / "outlines" / day / f"{name}.txt").write_text(
+                        "1 " + " ".join(f"{a} {b}" for a, b in pts) + "\n")
+                    rows.append(f"{day}/{name}.jpg,{day}T{hour}:00:00,cam1,timelapse,1,0,9,m-1,x")
+            (root / "counts.csv").write_text("photo,taken,camera,kind,leaves,fruit,leaf_area_pct,model,counted\n"
+                                             + "\n".join(rows) + "\n")
+            s = dataclasses.replace(settings_for(root, root / "pi"), vision_counts=root / "counts.csv")
+            page = web.render_growth(s, None)
+            self.assertIn("Sat 12 Dec", page)
+            self.assertIn('<option value="2026-12-05" selected>', page)    # a week earlier
+            self.assertIn("right", page)                                   # the square moved right
+            self.assertIn('class="new" d="M', page)
+            self.assertIn("/images/2026-12-12/cam1_timelapse_2026-12-12T12-00-00.jpg", page)   # noon backdrop
+            self.assertIsNone(web.render_growth(s, "2026-12-12"))          # can't compare a day with itself
+            self.assertIsNone(web.render_growth(s, "garbage"))
+            off = settings_for(root, root / "pi")
+            self.assertIn("Turn on leaf counting", web.render_growth(off, None))
+
+
 class TimelapsePageTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -56,8 +56,15 @@ journalctl -u greenery-pull.service   # pull log (also greenery-web)
 The website is at `http://<server>:8080` (port in `config/server.toml`), reachable from
 any device in the same Tailscale network:
 
-- `/` latest photo with its date; per plant the last and next watering; last pull
+- `/` latest photo with its date; plant health (leaves counted and estimated per day, fruit,
+  leaf cover); per plant the last and next watering; last pull. The Chuck-vision switch draws
+  the model's leaf and fruit outlines over the photo (off by default)
+- `/growth` where the plant grows (leaf cover map: newest day against an earlier one) and the
+  leaf size distribution
 - `/timelapse` play a day's timelapse photos (pick the day; arrow keys step, space plays)
 - `/waterings` per-plant totals, ml per week, and each watering's before/after photos
 - `/system` the Pi (from the status it sends every 15 min: next photos, photos waiting,
   SD card, temps, code version) and the server (CPU, memory, temps, archive disk, uptime)
+
+The leaf numbers, outlines and the test-set calibration come from the companion repo
+`chucks-greenery-vision` (its `results/` folder, set in `[vision]` of `config/server.toml`).

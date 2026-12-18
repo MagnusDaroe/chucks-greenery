@@ -145,6 +145,36 @@ STYLE = """
           font-size: .78rem; margin-top: .6rem; }
   .foot details { font-size: .85rem; }
   details summary { cursor: pointer; color: #3d6b2f; }
+  /* growth page */
+  .growmap { aspect-ratio: 2166 / 2592; background: #e9ede5; }      /* keeps its shape before the photo loads */
+  .growmap img { width: 100%; height: 100%; object-fit: cover; filter: saturate(.35) brightness(1.08); }
+  .growmap svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .growmap .new { fill: #22b14c; opacity: .62; }
+  .growmap .gone { fill: #f07a2a; opacity: .62; }
+  .growmap .shift { stroke: #1f2a1c; stroke-width: 2; vector-effect: non-scaling-stroke; }
+  .growmap .cdot { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
+                   box-shadow: 0 0 0 2px #fff; }
+  .growmap .cdot.then { background: #fff; border: 3px solid #1f2a1c; box-sizing: border-box; }
+  .growmap .cdot.now { background: #1f2a1c; }
+  .key { display: inline-flex; align-items: center; gap: .35rem; margin-right: 1rem; font-size: .85rem; }
+  .key i { width: .8rem; height: .8rem; border-radius: 2px; display: inline-block; }
+  .key i.new { background: #22b14c; } .key i.gone { background: #f07a2a; }
+  .key i.then { border-radius: 50%; border: 2px solid #1f2a1c; background: #fff; }
+  .key i.now { border-radius: 50%; background: #1f2a1c; }
+  .hist { display: flex; align-items: flex-end; gap: 3px; height: 150px; border-bottom: 1px solid #c9d1c3;
+          margin-top: 1rem; }
+  .hist .col { flex: 1; height: 100%; position: relative; display: flex; align-items: flex-end; }
+  .hist .col:hover { background: #eef2ea; }
+  .hist .b { width: 100%; background: #5b9a45; border-radius: 4px 4px 0 0; }
+  .hist .then { position: absolute; left: -1px; right: -1px; border-top: 2px solid #1f2a1c; }
+  .hist .tipc { display: none; position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+                background: #fff; border: 1px solid #dfe5da; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.12);
+                padding: .4rem .6rem; font-size: .8rem; white-space: nowrap; z-index: 2; }
+  .hist .col:first-child .tipc { left: 0; transform: none; } .hist .col:last-child .tipc { left: auto; right: 0; transform: none; }
+  .hist .col:hover .tipc { display: block; }
+  .histaxis { position: relative; height: 1.2rem; font-size: .72rem; color: #8a9585; }
+  .histaxis span { position: absolute; transform: translateX(-50%); top: .2rem; }
+  .key i.bar { background: #5b9a45; } .key i.tick { height: 0; border-top: 2px solid #1f2a1c; border-radius: 0; }
   /* Chuck-vision: the model's leaf/fruit outlines over a photo (off by default) */
   .cv { position: relative; }
   .cv svg.cvo { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
@@ -163,7 +193,7 @@ STYLE = """
 def layout(title: str, here: str, body: str, refresh: int | None = None) -> str:
     links = "".join(
         f'<a href="{href}"{" class=here" if name == here else ""}>{name}</a>'
-        for name, href in (("Latest", "/"), ("Timelapse", "/timelapse"),
+        for name, href in (("Latest", "/"), ("Growth", "/growth"), ("Timelapse", "/timelapse"),
                            ("Waterings", "/waterings"), ("System", "/system")))
     meta = f'<meta http-equiv="refresh" content="{refresh}">' if refresh else ""
     return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
@@ -414,6 +444,126 @@ def _health_section(settings: ServerSettings, now: datetime) -> str:
             f'{_trend_svg(days, camera, est)}'
             f'<div class="foot"><span class="muted">{note}</span>{table}</div></div>')
     return f'<section><h2>Plant health</h2>{"".join(cards)}<script>{TREND_JS}</script></section>'
+
+
+def _runs(mask: list[list[bool]]) -> str:
+    """SVG path of the marked cells, one rectangle per horizontal run (keeps the page small)."""
+    d = []
+    for r, row in enumerate(mask):
+        c = 0
+        while c < len(row):
+            if row[c]:
+                start = c
+                while c < len(row) and row[c]:
+                    c += 1
+                d.append(f"M{start} {r}h{c - start}v1h-{c - start}z")
+            else:
+                c += 1
+    return "".join(d)
+
+
+def _direction(dx: float, dy: float) -> str:
+    """Which way the leaves moved, in words (dx, dy as fractions of the photo)."""
+    parts = []
+    if abs(dy) >= 0.015:
+        parts.append("up" if dy < 0 else "down")
+    if abs(dx) >= 0.015:
+        parts.append("right" if dx > 0 else "left")
+    return " and ".join(parts) if parts else "about the same place"
+
+
+def render_growth(settings: ServerSettings, vs: str | None) -> str | None:
+    """Leaf sizes and where the leaves are: the newest day against an earlier one. None = bad ?vs."""
+    counts = health.load_counts(settings.vision_counts)
+    days = sorted({c.taken.date() for c in counts if c.kind == "timelapse"})
+    if len(days) < 2:
+        msg = ("Turn on leaf counting first ([vision] in server.toml)." if settings.vision_counts is None
+               else "Needs leaf counts from at least two days.")
+        return layout("Growth", "Growth", f'<div class="card empty muted">{msg}</div>')
+    latest = days[-1]
+    if vs is None:
+        week = [d for d in days[:-1] if (latest - d).days >= 7]
+        then = week[-1] if week else days[0]
+    else:
+        try:
+            then = date.fromisoformat(vs)
+        except ValueError:
+            return None
+        if then not in days[:-1]:
+            return None
+    now_photos = health.day_leaves(settings.vision_counts, counts, latest)
+    then_photos = health.day_leaves(settings.vision_counts, counts, then)
+    options = "".join(f'<option value="{d}"{" selected" if d == then else ""}>{d:%a %d %b}</option>'
+                      for d in reversed(days[:-1]))
+    head = (f'<div class="days"><span class="big">{latest:%a %d %b}</span><span class="muted">compared with</span>'
+            f'<form method="get" action="/growth" style="margin:0"><select name="vs" onchange="this.form.submit()">'
+            f'{options}</select></form><span class="muted">({(latest - then).days} days earlier)</span></div>')
+
+    # --- where it grows: cells covered on most photos of one day and rarely on the other
+    now_cov, then_cov = health.coverage(now_photos), health.coverage(then_photos)
+    new, gone = health.changes(now_cov, then_cov)
+    cells = health.GRID_W * health.GRID_H
+    cover_now = 100 * sum(v >= .5 for row in now_cov for v in row) / cells
+    cover_then = 100 * sum(v >= .5 for row in then_cov for v in row) / cells
+    c_now, c_then = health.centre(now_cov), health.centre(then_cov)
+    backdrop = min((c for c in counts if c.taken.date() == latest and c.kind == "timelapse"),
+                   key=lambda c: abs(c.taken.hour * 60 + c.taken.minute - 12 * 60))
+    marks = ""
+    moved = "–"
+    if c_now and c_then:
+        w, h = health.GRID_W, health.GRID_H
+        marks = (f'<svg viewBox="0 0 {w} {h}" preserveAspectRatio="none" style="position:absolute;inset:0">'
+                 f'<line class="shift" x1="{c_then[0] * w:.2f}" y1="{c_then[1] * h:.2f}" '
+                 f'x2="{c_now[0] * w:.2f}" y2="{c_now[1] * h:.2f}"/></svg>'
+                 f'<span class="cdot then" style="left:{100 * c_then[0]:.1f}%;top:{100 * c_then[1]:.1f}%"></span>'
+                 f'<span class="cdot now" style="left:{100 * c_now[0]:.1f}%;top:{100 * c_now[1]:.1f}%"></span>')
+        moved = _direction(c_now[0] - c_then[0], c_now[1] - c_then[1])
+    growmap = (
+        f'<div class="card"><div class="cv growmap"><img src="/images/{e(backdrop.photo)}" alt="Leaves now and then">'
+        f'<svg viewBox="0 0 {health.GRID_W} {health.GRID_H}" preserveAspectRatio="none">'
+        f'<path class="new" d="{_runs(new)}"/><path class="gone" d="{_runs(gone)}"/></svg>{marks}</div>'
+        f'<div class="caption"><span><span class="key"><i class="new"></i>leaves now, not then</span>'
+        f'<span class="key"><i class="gone"></i>leaves then, not now</span>'
+        f'<span class="key"><i class="then"></i><i class="now"></i>centre of the leaves, then → now</span></span></div></div>')
+    map_tiles = (f'<div class="tiles"><div class="tile"><div class="n">{cover_then:.1f} → {cover_now:.1f} %</div>'
+                 f'<div class="l">leaf cover</div></div>'
+                 f'<div class="tile"><div class="n" style="font-size:1.15rem;padding-top:.35rem">{moved}</div>'
+                 f'<div class="l">the leaves moved</div></div></div>')
+
+    # --- leaf sizes
+    now_hist, then_hist = health.size_histogram(now_photos), health.size_histogram(then_photos)
+    top = max(now_hist + then_hist) or 1
+    edges = health.SIZE_EDGES
+    cols = []
+    for i, (a, b) in enumerate(zip(now_hist, then_hist)):
+        tip = (f"<b>{edges[i]:g}-{edges[i + 1]:g} % of the photo</b><br>"
+               f"{latest:%d %b}: {a:.1f} leaves per photo<br>{then:%d %b}: {b:.1f}")
+        cols.append(f'<div class="col"><div class="b" style="height:{100 * a / top:.1f}%"></div>'
+                    f'<div class="then" style="bottom:{100 * b / top:.1f}%"></div><div class="tipc">{tip}</div></div>')
+    n = len(now_hist)
+    axis = "".join(f'<span style="left:{100 * k / n:.1f}%">{edges[k]:g} %</span>' for k in (2, 4, 6, 8, 10))
+    def per_photo(hist, lo, hi):
+        return sum(v for k, v in enumerate(hist) if lo <= edges[k] and edges[k + 1] <= hi)
+    young_then, young_now = per_photo(then_hist, 0, 0.1), per_photo(now_hist, 0, 0.1)
+    big_then, big_now = per_photo(then_hist, 0.4, 99), per_photo(now_hist, 0.4, 99)
+    med_then, med_now = health.median_size(then_photos), health.median_size(now_photos)
+    size_tiles = (
+        f'<div class="tiles">'
+        f'<div class="tile"><div class="n">{med_then or 0:.2f} → {med_now or 0:.2f} %</div><div class="l">median leaf size</div></div>'
+        f'<div class="tile"><div class="n">{young_then:.0f} → {young_now:.0f}</div><div class="l">small leaves (&lt; 0.1 %)</div></div>'
+        f'<div class="tile"><div class="n">{big_then:.0f} → {big_now:.0f}</div><div class="l">large leaves (≥ 0.4 %)</div></div></div>')
+    sizes = (f'<div class="card stat">{size_tiles}'
+             f'<div class="charthead"><span>Leaves per photo, by size (share of the photo)</span>'
+             f'<span><span class="key"><i class="bar"></i>{latest:%d %b}</span>'
+             f'<span class="key"><i class="tick"></i>{then:%d %b}</span></span></div>'
+             f'<div class="hist">{"".join(cols)}</div><div class="histaxis">{axis}</div>'
+             f'<p class="muted" style="font-size:.78rem;margin:.4rem 0 0">Sizes as the camera sees them: leaves further '
+             f'from the lens look smaller, so compare days rather than single leaves. Averaged over each day\'s '
+             f'timelapse photos ({latest:%d %b}: {len(now_photos)}, {then:%d %b}: {len(then_photos)}).</p></div>')
+
+    body = (f'{head}<section style="margin-top:0"><h2>Where it grows</h2>{map_tiles}{growmap}</section>'
+            f'<section><h2>Leaf sizes</h2>{sizes}</section>')
+    return layout("Growth", "Growth", body)
 
 
 def _plants_table(archive_dir: Path, pi: dict, now: datetime) -> str:
@@ -955,6 +1105,12 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/timelapse":
             day = parse_qs(url.query).get("day", [None])[0]
             page = render_timelapse(self.settings, day)
+            if page is None:
+                self._send(HTTPStatus.NOT_FOUND, "text/plain", b"no such day")
+            else:
+                self._html(page)
+        elif path == "/growth":
+            page = render_growth(self.settings, parse_qs(url.query).get("vs", [None])[0])
             if page is None:
                 self._send(HTTPStatus.NOT_FOUND, "text/plain", b"no such day")
             else:
