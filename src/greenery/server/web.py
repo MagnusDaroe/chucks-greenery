@@ -186,6 +186,12 @@ STYLE = """
   .cv-info { font-size: .85rem; }
   .cv-info .sw { display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; vertical-align: -1px; margin: 0 .25rem 0 .5rem; }
   .cv-info .sw.leaf { background: #ffe14d; } .cv-info .sw.fruit { background: #ff3fa4; }
+  .caption .right { display: inline-flex; gap: 1.2rem; align-items: center; flex-wrap: wrap; }
+  .days .step { font-size: 1.5rem; line-height: 1; text-decoration: none; padding: 0 .3rem; color: #3d6b2f; }
+  .days .step.off { color: #c9d1c3; }
+  .help { cursor: help; border-bottom: 1px dotted #9aa595; }
+  table.quiet { margin-top: 1rem; }
+  table.quiet td { color: #5d6b58; font-size: .9rem; padding: .15rem 1.2rem .15rem 0; border: 0; }
   .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; }
 """
 
@@ -258,9 +264,10 @@ def render_page(settings: ServerSettings, data_dir: Path, now: datetime) -> str:
             f'<div class="card"><div class="cv" data-photo="{e(_photo_key(photo, settings.archive_dir))}">'
             f'<a href="/{e(photo.relative_to(settings.archive_dir))}">'
             f'<img src="/latest.jpg?{photo.taken:%Y%m%d%H%M%S}" alt="Latest photo"></a></div>'
-            f'<div class="caption"><span class="big">{photo.taken:%A %d %B %Y, %H:%M}</span>'
-            f'<span class="muted">{e(_label(photo))} · {e(photo.camera)} · {_ago(photo.taken, now)}</span>'
-            f'</div>{f"<div class=caption>{CV_SWITCH}</div><script>{CV_JS}</script>" if vision else ""}</div>')
+            f'<div class="caption"><span class="big">{photo.taken:%a %d %b, %H:%M}</span>'
+            f'<span class="right"><span class="muted" title="{e(_label(photo))} · {e(photo.camera)}">'
+            f'{_ago(photo.taken, now)}</span>{CV_SWITCH if vision else ""}</span></div>'
+            f'{f"<script>{CV_JS}</script>" if vision else ""}</div>')
     else:
         photo_html = '<div class="card empty muted">No photos pulled from the Pi yet.</div>'
 
@@ -269,18 +276,16 @@ def render_page(settings: ServerSettings, data_dir: Path, now: datetime) -> str:
     status = read_json(data_dir / STATUS_FILE)
     if status.get("last_success"):
         last = datetime.fromisoformat(status["last_success"])
-        pull_html = f"Last pull from the Pi: {last:%d %b %H:%M} ({_ago(last, now)})."
+        pull_html = f'<span title="{last:%d %b %H:%M}">Updated from the Pi {_ago(last, now)}.</span>'
     else:
-        pull_html = "No successful pull from the Pi yet."
+        pull_html = "Nothing pulled from the Pi yet."
     if status.get("error"):
-        pull_html += f' <span class="error">Last attempt failed: {e(status["error"])}</span>'
+        pull_html += f' <span class="error">Last pull failed: {e(status["error"])}</span>'
 
     pi = archive.pi_status(settings.archive_dir)
     reported = _local(pi.get("generated"))
-    if reported:
-        pull_html += f" The Pi last reported {reported:%d %b %H:%M} ({_ago(reported, now)})."
-        if now - reported > PI_STALE:
-            pull_html += ' <span class="error">That is longer ago than expected.</span>'
+    if reported and now - reported > PI_STALE:      # only worth a word when something is off
+        pull_html += f' <span class="error">The Pi last reported {_ago(reported, now)}.</span>'
 
     body = (f'{photo_html}{_health_section(settings, now)}<section><h2>Watering</h2>{waterings_html}</section>'
             f'<section class="muted">{pull_html}</section>')
@@ -431,11 +436,12 @@ def _health_section(settings: ServerSettings, now: datetime) -> str:
         if len(models) > 1:
             note = "Recounting with a newly promoted model."
         else:
-            note = f"Model: {e(health.model_label(latest.model))}"
+            note = e(health.model_label(latest.model))
             if est:
-                note += (f" · finds {100 / est['factor']:.0f} % of the leaves on {cal['photos']} hand-labelled "
-                         f"test photos, so estimated = counted × {est['factor']:.2f}")
-            note += " · shading = range"
+                why = (f"On {cal['photos']} hand-labelled test photos the model finds {100 / est['factor']:.0f} % "
+                       f"of the leaves, so estimated = counted × {est['factor']:.2f}. Shading = range.")
+                note += f' · <span class="help" title="{e(why)}">estimate × {est["factor"]:.2f}</span>'
+
         watching = plants.get(camera)
         title = f'{e(camera)} <span class="muted">· {e(", ".join(watching))}</span>' if watching else e(camera)
         cards.append(
@@ -495,16 +501,14 @@ def render_growth(settings: ServerSettings, vs: str | None) -> str | None:
     then_photos = health.day_leaves(settings.vision_counts, counts, then)
     options = "".join(f'<option value="{d}"{" selected" if d == then else ""}>{d:%a %d %b}</option>'
                       for d in reversed(days[:-1]))
-    head = (f'<div class="days"><span class="big">{latest:%a %d %b}</span><span class="muted">compared with</span>'
-            f'<form method="get" action="/growth" style="margin:0"><select name="vs" onchange="this.form.submit()">'
-            f'{options}</select></form><span class="muted">({(latest - then).days} days earlier)</span></div>')
+    head = (f'<div class="days"><span class="big">{latest:%a %d %b}</span><span class="muted">vs</span>'
+            f'<form method="get" action="/growth" style="margin:0" title="{(latest - then).days} days earlier">'
+            f'<select name="vs" onchange="this.form.submit()">{options}</select></form></div>')
 
     # --- where it grows: cells covered on most photos of one day and rarely on the other
     now_cov, then_cov = health.coverage(now_photos), health.coverage(then_photos)
     new, gone = health.changes(now_cov, then_cov)
-    cells = health.GRID_W * health.GRID_H
-    cover_now = 100 * sum(v >= .5 for row in now_cov for v in row) / cells
-    cover_then = 100 * sum(v >= .5 for row in then_cov for v in row) / cells
+    cover = {d.day: d.leaf_area for d in health.daily(counts)}     # the same leaf cover as on Latest
     c_now, c_then = health.centre(now_cov), health.centre(then_cov)
     backdrop = min((c for c in counts if c.taken.date() == latest and c.kind == "timelapse"),
                    key=lambda c: abs(c.taken.hour * 60 + c.taken.minute - 12 * 60))
@@ -522,10 +526,15 @@ def render_growth(settings: ServerSettings, vs: str | None) -> str | None:
         f'<div class="card"><div class="cv growmap"><img src="/images/{e(backdrop.photo)}" alt="Leaves now and then">'
         f'<svg viewBox="0 0 {health.GRID_W} {health.GRID_H}" preserveAspectRatio="none">'
         f'<path class="new" d="{_runs(new)}"/><path class="gone" d="{_runs(gone)}"/></svg>{marks}</div>'
-        f'<div class="caption"><span><span class="key"><i class="new"></i>leaves now, not then</span>'
-        f'<span class="key"><i class="gone"></i>leaves then, not now</span>'
-        f'<span class="key"><i class="then"></i><i class="now"></i>centre of the leaves, then → now</span></span></div></div>')
-    map_tiles = (f'<div class="tiles"><div class="tile"><div class="n">{cover_then:.1f} → {cover_now:.1f} %</div>'
+        f'<div class="caption"><span><span class="key" title="leaves now, not then"><i class="new"></i>new</span>'
+        f'<span class="key" title="leaves then, not now"><i class="gone"></i>gone</span>'
+        f'<span class="key" title="centre of all the leaves, then → now"><i class="then"></i><i class="now"></i>centre'
+        f'</span></span></div></div>')
+
+    def pct(v):
+        return "–" if v is None else f"{v:.1f}"
+    map_tiles = (f'<div class="tiles"><div class="tile"><div class="n">{pct(cover.get(then))} → '
+                 f'{pct(cover.get(latest))} %</div>'
                  f'<div class="l">leaf cover</div></div>'
                  f'<div class="tile"><div class="n" style="font-size:1.15rem;padding-top:.35rem">{moved}</div>'
                  f'<div class="l">the leaves moved</div></div></div>')
@@ -550,16 +559,18 @@ def render_growth(settings: ServerSettings, vs: str | None) -> str | None:
     size_tiles = (
         f'<div class="tiles">'
         f'<div class="tile"><div class="n">{med_then or 0:.2f} → {med_now or 0:.2f} %</div><div class="l">median leaf size</div></div>'
-        f'<div class="tile"><div class="n">{young_then:.0f} → {young_now:.0f}</div><div class="l">small leaves (&lt; 0.1 %)</div></div>'
-        f'<div class="tile"><div class="n">{big_then:.0f} → {big_now:.0f}</div><div class="l">large leaves (≥ 0.4 %)</div></div></div>')
+        f'<div class="tile" title="under 0.1 % of the photo, per photo"><div class="n">{young_then:.0f} → '
+        f'{young_now:.0f}</div><div class="l">small leaves</div></div>'
+        f'<div class="tile" title="0.4 % of the photo or more, per photo"><div class="n">{big_then:.0f} → '
+        f'{big_now:.0f}</div><div class="l">large leaves</div></div></div>')
     sizes = (f'<div class="card stat">{size_tiles}'
-             f'<div class="charthead"><span>Leaves per photo, by size (share of the photo)</span>'
+             f'<div class="charthead"><span>Leaves per photo, by size</span>'
              f'<span><span class="key"><i class="bar"></i>{latest:%d %b}</span>'
              f'<span class="key"><i class="tick"></i>{then:%d %b}</span></span></div>'
              f'<div class="hist">{"".join(cols)}</div><div class="histaxis">{axis}</div>'
-             f'<p class="muted" style="font-size:.78rem;margin:.4rem 0 0">Sizes as the camera sees them: leaves further '
-             f'from the lens look smaller, so compare days rather than single leaves. Averaged over each day\'s '
-             f'timelapse photos ({latest:%d %b}: {len(now_photos)}, {then:%d %b}: {len(then_photos)}).</p></div>')
+             f'<p class="muted" style="font-size:.78rem;margin:.4rem 0 0" title="Averaged over each day\'s '
+             f'timelapse photos: {latest:%d %b} {len(now_photos)}, {then:%d %b} {len(then_photos)}">'
+             f'Size as the camera sees it: closer leaves look bigger.</p></div>')
 
     body = (f'{head}<section style="margin-top:0"><h2>Where it grows</h2>{map_tiles}{growmap}</section>'
             f'<section><h2>Leaf sizes</h2>{sizes}</section>')
@@ -701,15 +712,15 @@ def render_timelapse(settings: ServerSettings, day: str | None) -> str | None:
     # day navigation: previous/next day that has frames, plus a picker
     earlier = [d for d in days if d < day]
     later = [d for d in days if d > day]
-    prev_link = (f'<a href="/timelapse?day={earlier[-1]}">‹ {earlier[-1]}</a>'
-                 if earlier else '<span class="muted">‹</span>')
-    next_link = (f'<a href="/timelapse?day={later[0]}">{later[0]} ›</a>'
-                 if later else '<span class="muted">›</span>')
-    options = "".join(f'<option value="{d}"{" selected" if d == day else ""}>{d}</option>'
-                      for d in reversed(days))
-    picker = (f'<form method="get" action="/timelapse" style="margin:0">'
+    prev_link = (f'<a class="step" href="/timelapse?day={earlier[-1]}" title="{earlier[-1]}">‹</a>'
+                 if earlier else '<span class="step off">‹</span>')
+    next_link = (f'<a class="step" href="/timelapse?day={later[0]}" title="{later[0]}">›</a>'
+                 if later else '<span class="step off">›</span>')
+    options = "".join(f'<option value="{d}"{" selected" if d == day else ""}>'
+                      f'{date.fromisoformat(d):%a %d %b}</option>' for d in reversed(days))
+    picker = (f'<form method="get" action="/timelapse" style="margin:0" title="{nice_day}">'
               f'<select name="day" onchange="this.form.submit()">{options}</select></form>')
-    nav = f'<div class="days">{prev_link}{picker}{next_link}<span class="big">{nice_day}</span></div>'
+    nav = f'<div class="days">{prev_link}{picker}{next_link}</div>'
 
     if not frames:
         return layout("Timelapse", "Timelapse",
@@ -720,15 +731,14 @@ def render_timelapse(settings: ServerSettings, day: str | None) -> str | None:
     script = PLAYER_JS.replace("FRAMES", json.dumps(data).replace("</", "<\\/"))
     vision = settings.vision_counts is not None
     body = (f'{nav}<div class="card"><div class="cv" id="framebox"><img id="frame" alt="Timelapse frame"></div>'
-            f'<div class="controls"><button id="play">▶ Play</button>'
+            f'<div class="controls"><button id="play" title="Space plays and pauses, ← → step">▶ Play</button>'
             f'<input id="pos" type="range" min="0" max="{len(frames) - 1}" value="0">'
             f'<span id="when" class="muted"></span>'
             f'<select id="speed" title="frames per second">'
             f'<option value="1">1 / s</option><option value="2" selected>2 / s</option>'
             f'<option value="5">5 / s</option><option value="10">10 / s</option></select>'
             f'{CV_SWITCH if vision else ""}'
-            f'</div></div><p class="muted">← → step through, space plays/pauses.</p>'
-            f'<script>{CV_JS if vision else ""}{script}</script>')
+            f'</div></div><script>{CV_JS if vision else ""}{script}</script>')
     return layout(f"Timelapse {day}", "Timelapse", body)
 
 
@@ -761,100 +771,85 @@ def _duration(seconds: float | None) -> str:
     minutes = int(seconds // 60)
     days, minutes = divmod(minutes, 24 * 60)
     hours, minutes = divmod(minutes, 60)
-    return (f"{days} d " if days else "") + f"{hours} h {minutes} min"
+    return f"{days} d {hours} h" if days else f"{hours} h {minutes} min"
+
+
+def _stat(label: str, value: str, sub: str = "", bar: str = "", tip: str = "") -> str:
+    """One System card: a label, a big value, maybe a bar and a short line; the rest on hover."""
+    title = f' title="{e(tip)}"' if tip else ""
+    return (f'<div class="card stat"{title}><div class="muted">{e(label)}</div><div class="big">{e(value)}</div>'
+            f'{bar}{f"<div class=muted>{e(sub)}</div>" if sub else ""}</div>')
 
 
 def _machine_cards(info: system.SystemInfo, disk_label: str) -> list[str]:
-    cards = []
     load = " / ".join(f"{v:.2f}" for v in info.load) if info.load else "?"
-    cards.append(
-        f'<div class="card stat"><div class="muted">CPU</div>'
-        f'<div class="big">{info.cpu_percent if info.cpu_percent is not None else "?"} %</div>'
-        f'{_bar(info.cpu_percent)}<div class="muted">{info.cores or "?"} cores · '
-        f'load {load} (1/5/15 min)</div></div>')
     mem_pct = _pct(info.mem_used, info.mem_total)
-    swap = (f" · swap {_size(info.swap_used)} of {_size(info.swap_total)}"
-            if info.swap_total else "")
-    cards.append(
-        f'<div class="card stat"><div class="muted">Memory</div>'
-        f'<div class="big">{_size(info.mem_used)} of {_size(info.mem_total)}</div>'
-        f'{_bar(mem_pct)}<div class="muted">{mem_pct or 0:.0f} % used{swap}</div></div>')
     disk_pct = _pct(info.disk_used, info.disk_total)
-    cards.append(
-        f'<div class="card stat"><div class="muted">{e(disk_label)}</div>'
-        f'<div class="big">{_size(info.disk_total - info.disk_used if info.disk_total else None)} free</div>'
-        f'{_bar(disk_pct, 80, 95)}<div class="muted">{_size(info.disk_used)} of '
-        f'{_size(info.disk_total)} used · {e(info.disk_path or "?")}</div></div>')
-    cards.append(
-        f'<div class="card stat"><div class="muted">Up for</div>'
-        f'<div class="big">{_duration(info.uptime_s)}</div>'
-        f'<div class="muted">{e(info.hostname)}</div></div>')
-    return cards
-
-
-def _temperatures(info: system.SystemInfo) -> str:
+    swap = f", swap {_size(info.swap_used)} of {_size(info.swap_total)}" if info.swap_total else ""
+    cpu = "?" if info.cpu_percent is None else f"{info.cpu_percent} %"
+    cards = [
+        _stat("CPU", cpu, f"{info.cores or '?'} cores", _bar(info.cpu_percent), f"load {load} (1, 5, 15 min)"),
+        _stat("Memory", f"{mem_pct or 0:.0f} %", f"{_size(info.mem_used)} of {_size(info.mem_total)}",
+              _bar(mem_pct), f"{_size(info.mem_used)} of {_size(info.mem_total)} used{swap}"),
+        _stat(disk_label, f"{_size(info.disk_total - info.disk_used if info.disk_total else None)} free",
+              f"{disk_pct or 0:.0f} % used", _bar(disk_pct, 80, 95),
+              f"{_size(info.disk_used)} of {_size(info.disk_total)} used · {info.disk_path or '?'}"),
+    ]
     if info.temperatures:
-        hottest = max(t.celsius for t in info.temperatures)
-        rows = "".join(
-            f'<tr><td>{e(t.chip)}</td><td>{e(t.label)}</td><td>{t.celsius:.0f} °C</td>'
-            f'<td style="width:40%">{_bar(t.celsius, 70, 85)}</td></tr>'
-            for t in info.temperatures)
-        return (f'<section><h3>Temperatures <span class="muted">(hottest {hottest:.0f} °C)</span>'
-                f'</h3><div class="card stat"><table style="width:100%">'
-                f'<tr><th>Sensor</th><th></th><th>Temp</th><th></th></tr>{rows}</table></div></section>')
-    return '<section class="muted">No temperature sensors found.</section>'
+        hot = max(info.temperatures, key=lambda s: s.celsius)
+        every = "\n".join(f"{s.chip} {s.label}: {s.celsius:.0f} °C" for s in info.temperatures)
+        cards.append(_stat("Temperature", f"{hot.celsius:.0f} °C",
+                           "hottest sensor" if len(info.temperatures) > 1 else "",
+                           _bar(hot.celsius, 70, 85), every))
+    cards.append(_stat("Up", _duration(info.uptime_s)))
+    return cards
 
 
 def _pi_section(pi: dict, now: datetime) -> str:
     reported = _local(pi.get("generated"))
     if not pi or reported is None:
-        return ('<section><h2>Pi</h2><div class="card empty muted">No status from the Pi yet. '
-                'It sends one after every watering check (every 15 min).</div></section>')
+        return ('<section style="margin-top:0"><h2>Pi</h2>'
+                '<div class="card empty muted">No status from the Pi yet.</div></section>')
     info = system.from_dict(pi.get("system") or {})
-    head = (f'<h2>Pi: {e(info.hostname)} <span class="muted">· reported {reported:%H:%M} '
-            f'({_ago(reported, now)})</span></h2>')
+    head = (f'<h2>Pi <span class="muted">· {e(info.hostname)} · '
+            f'<span title="reported {reported:%d %b %H:%M}">{_ago(reported, now)}</span></span></h2>')
     if now - reported > PI_STALE:
-        head += (f'<div class="warnbox">The Pi hasn\'t reported for {_ago(reported, now).replace(" ago", "")}. '
-                 'It may be off, offline, or the pull may be failing. The numbers below are from then.</div>')
+        head += (f'<div class="warnbox">No report from the Pi for {_ago(reported, now).replace(" ago", "")}: '
+                 'it may be off or offline. These numbers are from then.</div>')
     for w in pi.get("warnings", []):
         head += f'<div class="warnbox">Config warning: {e(w)}</div>'
 
-    cards = _machine_cards(info, "Disk (SD card)")
+    cards = _machine_cards(info, "SD card")
     box = pi.get("outbox", {})
-    cards.append(
-        f'<div class="card stat"><div class="muted">Waiting on the Pi</div>'
-        f'<div class="big">{box.get("photos_waiting", "?")} photos</div>'
-        f'<div class="muted">{_size(box.get("bytes_waiting"))} not yet pulled by the server</div></div>')
+    waiting = box.get("photos_waiting", "?")
+    cards.append(_stat("Photos waiting", str(waiting),
+                       _size(box.get("bytes_waiting")) if waiting not in (0, "?") else "",
+                       tip="taken on the Pi, not yet pulled by the server"))
     lamp = pi.get("lamp")
     if lamp:
-        cards.append(
-            f'<div class="card stat"><div class="muted">Lamp (by schedule)</div>'
-            f'<div class="big">{"on" if lamp.get("is_on") else "off"}</div>'
-            f'<div class="muted">on {e(lamp.get("on", "?"))} – off {e(lamp.get("off", "?"))}</div></div>')
+        cards.append(_stat("Lamp", "on" if lamp.get("is_on") else "off",
+                           f'{lamp.get("on", "?")}–{lamp.get("off", "?")}', tip="by schedule"))
     photos = pi.get("photos", {})
     nxt = [(kind, _local(when)) for kind, when in photos.get("next", {}).items()]
     nxt += [(f'after watering ({p.get("plant", "?")})', _local(p.get("due")))
             for p in photos.get("pending_after_watering", [])]
-    rows = "".join(f"<li>{e(kind)}: {when:%a %H:%M} ({_until(when, now)})</li>"
-                   for kind, when in sorted((k, w) for k, w in nxt if w) )
-    cards.append(f'<div class="card stat"><div class="muted">Next photos</div>'
-                 f'<ul class="plain">{rows or "<li>none planned</li>"}</ul></div>')
+    nxt = sorted((when, kind) for kind, when in nxt if when)
+    if nxt:
+        when, kind = nxt[0]
+        cards.append(_stat("Next photo", f"{when:%H:%M}", f"{kind} · {_until(when, now)}",
+                           tip="\n".join(f"{k}: {w:%a %H:%M}" for w, k in nxt)))
     version = pi.get("version") or {}
     if version:
-        cards.append(
-            f'<div class="card stat"><div class="muted">Code on the Pi</div>'
-            f'<div class="big">{e(version.get("commit", "?"))}</div>'
-            f'<div class="muted">{e(version.get("subject", ""))}'
-            f'{" · " + e(version["date"][:16].replace("T", " ")) if version.get("date") else ""}</div></div>')
-    return f'<section>{head}<div class="grid">{"".join(cards)}</div>{_temperatures(info)}</section>'
+        cards.append(_stat("Code", version.get("commit", "?"), version.get("subject", ""),
+                           tip=(version.get("date") or "")[:16].replace("T", " ")))
+    return f'<section style="margin-top:0">{head}<div class="grid">{"".join(cards)}</div></section>'
 
 
 def render_system(settings: ServerSettings, info: system.SystemInfo, pi: dict, now: datetime) -> str:
-    server = (f'<section><h2>Server: {e(info.hostname)}</h2>'
-              f'<div class="grid">{"".join(_machine_cards(info, "Disk (photo archive)"))}</div>'
-              f'{_temperatures(info)}</section>')
-    body = (f'{_pi_section(pi, now)}{server}'
-            f'<p class="muted">Refreshes every 30 s. The Pi\'s numbers update every 15 min.</p>')
+    server = (f'<section><h2>Server <span class="muted">· {e(info.hostname)}</span></h2>'
+              f'<div class="grid">{"".join(_machine_cards(info, "Photo archive"))}</div></section>')
+    body = f'{_pi_section(pi, now)}{server}'
+
     return layout("System", "System", body, refresh=30)
 
 
@@ -887,7 +882,7 @@ def _weekly_chart(plant: str, mine: list[archive.Watering], weeks: list[date], t
                     f'<div class="b" style="height:{height:.1f}%"></div></div>')
     axis = (f'<div class="axis"><span>{weeks[0]:%d %b}</span>'
             f'<span>week of {weeks[-1]:%d %b}</span></div>')
-    return (f'<div class="card stat"><h3>{e(plant)} <span class="muted">· ml per week</span></h3>'
+    return (f'<div class="card stat"><h3>{e(plant)}</h3>'
             f'<div class="weeks" role="img" aria-label="{e(plant)}: ml watered per week">'
             f'{"".join(cols)}</div>{axis}</div>')
 
@@ -1037,10 +1032,9 @@ def render_waterings(settings: ServerSettings, now: datetime, recent: int = 30) 
         ml30 = sum(w.amount_ml for w in mine if now - w.when <= timedelta(days=30))
         gaps = [(b.when - a.when).total_seconds() / 86400 for a, b in zip(mine, mine[1:])]
         avg = f"{sum(gaps) / len(gaps):.1f} days" if gaps else "–"
-        rows.append(f"<tr><td>{e(plant)}</td><td>{len(mine)}</td><td>{ml7:.0f} ml</td>"
-                    f"<td>{ml30:.0f} ml</td><td>{avg}</td><td>{mine[-1].when:%a %d %b %H:%M}</td></tr>")
-    summary = ("<table><tr><th>Plant</th><th>Waterings</th><th>Last 7 days</th>"
-               "<th>Last 30 days</th><th>Avg. interval</th><th>Last</th></tr>"
+        rows.append(f'<tr title="{len(mine)} waterings, last {mine[-1].when:%a %d %b %H:%M}"><td>{e(plant)}</td>'
+                    f'<td>{ml7:.0f} ml</td><td>{ml30:.0f} ml</td><td>{avg}</td></tr>')
+    summary = ("<table><tr><th></th><th>Last 7 days</th><th>Last 30 days</th><th>Every</th></tr>"
                + "".join(rows) + "</table>")
 
     # ml per week, last WEEKS weeks, same scale for every plant
@@ -1052,31 +1046,31 @@ def render_waterings(settings: ServerSettings, now: datetime, recent: int = 30) 
     charts = "".join(_weekly_chart(p, by_plant[p], weeks, top) for p in plants)
 
     # newest waterings with their before/after photos
-    cards, viewer = [], []
+    cards, plain, viewer = [], [], []
     for w in reversed(history[-recent:]):
         before, after = archive.watering_photos(settings.archive_dir, w)
-        has_photo = before is not None or after is not None
-        attrs = ""
-        if has_photo:
-            attrs = f' class="pair open" data-i="{len(viewer)}" title="Compare before and after"'
-            viewer.append({"plant": w.plant, "when": f"{w.when:%a %d %b %H:%M}", "ml": round(w.amount_ml),
-                           "before": _photo_data(before, settings.archive_dir),
-                           "after": _photo_data(after, settings.archive_dir)})
+        detail = f"{w.seconds:.1f} s on {w.pump}"
+        if before is None and after is None:          # no photos: one short line instead of an empty card
+            plain.append(f'<tr title="{e(detail)}"><td>{w.when:%a %d %b %H:%M}</td><td>{e(w.plant)}</td>'
+                         f'<td>{w.amount_ml:.0f} ml</td></tr>')
+            continue
+        viewer.append({"plant": w.plant, "when": f"{w.when:%a %d %b %H:%M}", "ml": round(w.amount_ml),
+                       "before": _photo_data(before, settings.archive_dir),
+                       "after": _photo_data(after, settings.archive_dir)})
         cards.append(
-            f'<div class="card"><div{attrs or " class=\"pair\""}>'
+            f'<div class="card"><div class="pair open" data-i="{len(viewer) - 1}" title="Compare full screen">'
             f'{_figure(before, settings.archive_dir, "before")}'
             f'{_figure(after, settings.archive_dir, "after")}</div>'
             f'<div class="caption"><span class="big">{e(w.plant)}</span>'
-            f'<span class="muted">{w.when:%a %d %b %H:%M} · {w.amount_ml:.0f} ml · '
-            f'{w.seconds:.1f} s on {e(w.pump)}</span></div></div>')
+            f'<span class="muted" title="{e(detail)}">{w.when:%a %d %b %H:%M} · {w.amount_ml:.0f} ml</span>'
+            f'</div></div>')
+    no_photos = (f'<table class="quiet">{"".join(plain)}</table>' if plain else "")
 
-    body = (f'<section style="margin-top:0"><h2>Per plant</h2>{summary}</section>'
-            f'<section><h2>Water per week <span class="muted">(last {WEEKS} weeks, hover a bar)</span></h2>'
-            f'<div class="grid">{charts}</div></section>'
-            f'<section><h2>Recent waterings <span class="muted">(newest first, before and 30 min after)'
-            f'</span></h2><div class="list">{"".join(cards)}</div></section>')
+    body = (f'<section style="margin-top:0">{summary}</section>'
+            f'<section><h2>Water per week</h2><div class="grid">{charts}</div></section>'
+            f'<section><h2>Recent waterings</h2><div class="list">{"".join(cards)}</div>{no_photos}</section>')
     if viewer:
-        body += (f'<p class="muted">Click a pair to compare both photos full screen.</p>{COMPARE_HTML}'
+        body += (f'{COMPARE_HTML}'
                  f'<script>{COMPARE_JS.replace("WATERINGS", json.dumps(viewer).replace("</", "<" + chr(92) + "/"))}'
                  f'</script>')
         return layout("Waterings", "Waterings", body)     # the script refreshes, except while comparing

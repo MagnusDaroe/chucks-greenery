@@ -136,9 +136,9 @@ class ArchiveAndWebTests(unittest.TestCase):
         base = f"http://127.0.0.1:{server.server_address[1]}"
         try:
             page = urllib.request.urlopen(base + "/").read().decode()
-            self.assertIn("Sunday 13 December 2026, 09:00", page)
+            self.assertIn("Sun 13 Dec, 09:00", page)
             self.assertIn("The other plants", page)
-            self.assertIn("No successful pull", page)
+            self.assertIn("Nothing pulled from the Pi yet", page)
             latest = urllib.request.urlopen(base + "/latest.jpg").read()
             self.assertTrue(latest.startswith(b"cam1_before-watering"))
             old = urllib.request.urlopen(
@@ -219,11 +219,11 @@ class PiStatusAndWateringsTests(unittest.TestCase):
 
     def test_waterings_page(self):
         page = web.render_waterings(self.s, NOW)
-        self.assertIn("<td>The other plants</td><td>2</td><td>150 ml</td><td>300 ml</td>"
-                      "<td>9.0 days</td>", page)
+        self.assertIn("<td>The other plants</td><td>150 ml</td><td>300 ml</td><td>9.0 days</td>", page)
         self.assertIn("cam1_after-watering_the-other-plants_2026-12-13T09-30-00.jpg", page)
         self.assertNotIn("T13-30-00", page)
-        self.assertIn("no before photo", page)                 # the 4 Dec watering
+        self.assertIn("<td>Fri 04 Dec 08:00</td><td>The other plants</td><td>150 ml</td>", page)  # no photos: a line
+        self.assertEqual(page.count('class="pair open"'), 1)
         self.assertIn("week of 07 Dec: 150 ml (1 watering)", page)
         self.assertIn("week of 30 Nov: 150 ml (1 watering)", page)
         self.assertIn("week of 23 Nov: 0 ml (0 waterings)", page)
@@ -235,19 +235,20 @@ class PiStatusAndWateringsTests(unittest.TestCase):
         self.assertIn("<strong>due now</strong>", page)              # chili, 09:30 < 10:00
         self.assertIn("Thu 17 Dec 08:00 (in 3 days)", page)
         self.assertIn("150 ml every 4 days at 08:00", page)
-        self.assertIn("The Pi last reported", page)
-        self.assertNotIn("longer ago than expected", page)
+        self.assertNotIn("The Pi last reported", page)               # fresh: nothing to say
+        stale = web.render_page(self.s, self.root / "data", NOW + timedelta(hours=2))
+        self.assertIn("The Pi last reported", stale)
 
     def test_system_page_with_pi(self):
         pi = archive.pi_status(self.s.archive_dir)
         info = system.gather(self.root, cpu_interval=0)
         page = web.render_system(self.s, info, pi, NOW)
-        for text in ("Pi: escraftpi", "48 °C", "3 photos", "abc1234", "on 06:00", "Disk (SD card)",
-                     "after watering (The other plants)", "timelapse: Sun 11:00 (in 1 h)"):
+        for text in ("escraftpi", "48 °C", '<div class="big">3</div>', "abc1234", "06:00–", "SD card",
+                     "after watering (The other plants)", "timelapse: Sun 11:00"):
             self.assertIn(text, page)
-        self.assertNotIn("hasn't reported", page)
+        self.assertNotIn("No report from the Pi", page)
         stale = web.render_system(self.s, info, pi, NOW + timedelta(hours=2))
-        self.assertIn("hasn't reported", stale)
+        self.assertIn("No report from the Pi", stale)
         self.assertEqual(archive.pi_status(self.root / "nothing"), {})
 
 
@@ -291,7 +292,7 @@ class HealthTests(unittest.TestCase):
         self.assertIn("Plant health", page)
         self.assertIn('<div class="n">82</div>', page)                 # the newest photo, 10:00
         self.assertIn('<div class="n">+10</div><div class="l">leaves in 7 days', page)   # 82 vs 72
-        self.assertIn("Model: round 002", page)
+        self.assertIn('<span class="muted">round 002', page)
         days = self._chart_data(page)                                  # what the hover box shows
         self.assertEqual({k: days[-1][k] for k in ("day", "n", "lo", "hi", "photos", "fruit", "area")},
                          {"day": "Sat 12 Dec", "n": 82, "lo": 80, "hi": 90, "photos": 3, "fruit": 1, "area": 17.2})
@@ -304,7 +305,8 @@ class HealthTests(unittest.TestCase):
         (self.root / "calibration.json").write_text(json.dumps(cal))
         page = web.render_page(self.s, self.root / "data", datetime(2026, 12, 12, 11, 0))
         self.assertIn('title="102-144"><div class="n">≈ 123</div><div class="l">leaves estimated', page)  # 82 × 1.5
-        self.assertIn("finds 67 % of the leaves on 7 hand-labelled test photos", page)
+        self.assertIn("the model finds 67 % of the leaves", page)        # on hover
+        self.assertIn("estimate × 1.50", page)
         self.assertEqual({k: self._chart_data(page)[-1][k] for k in ("e", "elo", "ehi")},
                          {"e": 123, "elo": 102, "ehi": 144})
         self.assertIn('class="estline"', page)
