@@ -15,7 +15,6 @@ from greenery.common import outbox  # noqa: E402
 from greenery.camera import framing, photos  # noqa: E402
 from greenery.common.config import ConfigError, parse_config  # noqa: E402
 from greenery.camera.fake_camera import FakeCamera  # noqa: E402
-from greenery.common.history import WATERING_FIELDS, append_row  # noqa: E402
 from greenery.camera.schedule import (latest_slot, latest_time_of_day, next_slot,  # noqa: E402
                                       next_time_of_day, window_containing)
 from greenery.pi_status import build_status, status_path, write_status  # noqa: E402
@@ -277,25 +276,6 @@ class OutboxTests(unittest.TestCase):
             p1.write_bytes(b"x")
             p2 = outbox.image_path(data, D(8), "cam1", "before_watering", "The other plants")
             self.assertNotEqual(p1, p2)
-
-    def test_migrate_legacy_waterings(self):
-        with tempfile.TemporaryDirectory() as d:
-            data = Path(d)
-            legacy = data / "waterings.csv"
-            for ts in ["2026-12-08T18:00:00+01:00", "2026-12-13T11:30:00+01:00"]:
-                append_row(legacy, WATERING_FIELDS, {"timestamp": ts, "plant": "chili",
-                                                     "pump": "p1", "amount_ml": 100, "seconds": 3.5})
-            self.assertEqual(outbox.migrate_legacy_waterings(data), 2)
-            self.assertFalse(legacy.exists())
-            self.assertTrue((data / "waterings.csv.migrated").exists())
-            daily = sorted(p.name for p in (outbox.outbox_dir(data) / "telemetry" / "waterings").iterdir())
-            self.assertEqual(daily, ["2026-12-08.csv", "2026-12-13.csv"])
-            self.assertEqual(outbox.migrate_legacy_waterings(data), 0)   # idempotent
-
-
-if __name__ == "__main__":
-    unittest.main()
-
 
 class NextPhotoTests(unittest.TestCase):
     def test_next_slot(self):

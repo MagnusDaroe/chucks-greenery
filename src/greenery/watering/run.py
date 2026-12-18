@@ -115,10 +115,6 @@ def main(argv: list[str] | None = None) -> int:
 
     photographer = WateringPhotographer(config, args.data_dir, make_camera, args.dry_run)
     state_path = args.data_dir / "state.json"
-    if not args.dry_run:
-        moved = outbox.migrate_legacy_waterings(args.data_dir)
-        if moved:
-            log.info("moved %d rows from data/waterings.csv into data/outbox/", moved)
     try:
         with run_lock(args.data_dir / "greenery.lock"):
             state = load_state(state_path)

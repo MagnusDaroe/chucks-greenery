@@ -43,7 +43,8 @@ off = "18:00"
 # ---------------------------------------------------------------------------
 [[cameras]]
 name = "cam1"                            # Camera Module 3 NoIR
-plants = ["chili", "The other plants"]   # what's in view (watering photos only for these)
+plants = ["chili"]                       # the plant group this camera watches: watering photos
+                                         # are only taken for these (empty list = all plants)
 width = 4608                             # full 12 MP; every photo type uses this unless it says otherwise
 height = 2592
 quality = 90                             # JPEG quality 1-100

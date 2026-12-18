@@ -7,3 +7,6 @@ __pycache__/
 
 # Photos belong in data/outbox, never in git
 *.jpg
+
+# model weights (trained elsewhere; too big for git)
+*.pt

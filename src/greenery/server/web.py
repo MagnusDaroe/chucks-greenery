@@ -87,6 +87,30 @@ STYLE = """
   .pair figcaption { font-size: .8rem; color: #5d6b58; padding: .3rem .5rem; }
   .pair .none { aspect-ratio: 2166 / 2592; display: flex; align-items: center;
                 justify-content: center; background: #eef2ea; color: #5d6b58; font-size: .85rem; }
+  .pair.open { cursor: zoom-in; }
+  .pair.open:hover { outline: 3px solid #5b9a45; }
+  /* before/after viewer: both photos full screen, zoom + pan move both together */
+  #cmp { position: fixed; inset: 0; background: #111; color: #eee; z-index: 10;
+         display: grid; grid-template-rows: auto minmax(0, 1fr); }
+  #cmp[hidden] { display: none; }
+  #cmp .bar { display: flex; gap: .5rem; align-items: center; padding: .45rem .7rem;
+              background: #1d1d1d; white-space: nowrap; min-width: 0; }
+  #cmp .bar .t { font-weight: 600; margin-right: auto; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 1100px) { #cmp .bar .hint { display: none; } }
+  #cmp .bar button { background: #333; color: #eee; border: 1px solid #555; border-radius: 5px; }
+  #cmp .bar button.on { background: #5b9a45; border-color: #5b9a45; }
+  #cmp .bar .hint { color: #999; font-size: .8rem; }
+  #cmp .view { display: flex; gap: 4px; min-height: 0; }
+  #cmp .view.stack { flex-direction: column; }      /* portrait phone: before above after */
+  #cmp .pane { min-width: 0; min-height: 0; }
+  #cmp .pane { flex: 1; position: relative; overflow: hidden; touch-action: none; cursor: grab; }
+  #cmp .pane.drag { cursor: grabbing; }
+  #cmp .pane img { position: absolute; left: 0; top: 0; transform-origin: 0 0;
+                   max-width: none; user-select: none; -webkit-user-drag: none; }
+  #cmp .pane .lbl { position: absolute; left: .5rem; top: .5rem; background: rgba(0,0,0,.65);
+                    padding: .2rem .5rem; border-radius: 4px; font-size: .9rem; z-index: 1; }
+  #cmp .pane .missing { position: absolute; inset: 0; display: flex; align-items: center;
+                        justify-content: center; color: #888; }
   .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; }
 """
 
@@ -468,8 +492,129 @@ def _figure(photo: archive.Photo | None, archive_dir: Path, what: str) -> str:
     if photo is None:
         return f'<figure><div class="none">no {what} photo</div><figcaption>{what}</figcaption></figure>'
     src = "/" + photo.relative_to(archive_dir)
-    return (f'<figure><a href="{e(src)}"><img src="{e(src)}" loading="lazy" alt="{what} watering"></a>'
+    return (f'<figure><img src="{e(src)}" loading="lazy" alt="{what} watering">'
             f'<figcaption>{what} · {photo.taken:%H:%M}</figcaption></figure>')
+
+
+def _photo_data(photo: archive.Photo | None, archive_dir: Path) -> dict | None:
+    if photo is None:
+        return None
+    return {"src": "/" + photo.relative_to(archive_dir), "time": f"{photo.taken:%H:%M}"}
+
+
+COMPARE_HTML = """
+<div id="cmp" hidden>
+  <div class="bar"><span class="t" id="cmp-t"></span>
+    <button id="cmp-side" class="on" title="S">Side by side</button>
+    <button id="cmp-flip" title="F">Flip</button>
+    <button id="cmp-reset" title="0">Fit</button>
+    <button id="cmp-prev" title="←">‹</button><button id="cmp-next" title="→">›</button>
+    <button id="cmp-close" title="Esc">✕</button>
+    <span class="hint">scroll = zoom both · drag = move both · space = flip · ← →</span>
+  </div>
+  <div class="view"><div class="pane" id="pa"></div><div class="pane" id="pb"></div></div>
+</div>"""
+
+COMPARE_JS = """
+const W = WATERINGS;
+const box = document.getElementById('cmp'), pa = document.getElementById('pa'),
+      pb = document.getElementById('pb'), title = document.getElementById('cmp-t');
+let idx = 0, mode = 'side', showAfter = false, flipTimer = null;
+let z = 1, x = 0, y = 0, base = 1;          // shared view: same zoom and position in both panes
+let moved = false;                          // the viewer zoomed/panned: a late-loading photo must not reset it
+const view = box.querySelector('.view');
+
+function fill(pane, photo, what) {
+  pane.innerHTML = photo
+    ? '<span class="lbl">' + what + ' · ' + photo.time + '</span><img draggable="false" src="' + photo.src + '">'
+    : '<div class="missing">no ' + what + ' photo</div>';
+  const img = pane.querySelector('img');
+  if (img) img.onload = () => { if (!moved) fit(); };
+}
+function imgs() { return [...box.querySelectorAll('.pane img')]; }
+function apply() {
+  for (const img of imgs()) img.style.transform = `translate(${x}px,${y}px) scale(${z * base})`;
+}
+function fit() {                            // whole photo visible, centred, in the first visible pane
+  const img = imgs().find(i => i.naturalWidth); if (!img) return;
+  const iw = img.naturalWidth, ih = img.naturalHeight, v = view.getBoundingClientRect();
+  // two panes: side by side or stacked, whichever shows the photos bigger
+  const stack = mode === 'side' && Math.min(v.width / iw, v.height / 2 / ih) > Math.min(v.width / 2 / iw, v.height / ih);
+  view.classList.toggle('stack', stack);
+  moved = false;
+  const r = pa.getBoundingClientRect();
+  base = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
+  z = 1; x = (r.width - img.naturalWidth * base) / 2; y = (r.height - img.naturalHeight * base) / 2;
+  apply();
+}
+function render() {
+  const w = W[idx];
+  title.textContent = w.plant + ' · ' + w.when + ' · ' + w.ml + ' ml  (' + (idx + 1) + '/' + W.length + ')';
+  clearInterval(flipTimer); flipTimer = null; moved = false;
+  if (mode === 'side') {
+    pb.hidden = false; fill(pa, w.before, 'before'); fill(pb, w.after, 'after');
+  } else {
+    pb.hidden = true; fill(pa, showAfter ? w.after : w.before, showAfter ? 'after' : 'before');
+    flipTimer = setInterval(flip, 900);
+  }
+  document.getElementById('cmp-side').classList.toggle('on', mode === 'side');
+  document.getElementById('cmp-flip').classList.toggle('on', mode === 'flip');
+  requestAnimationFrame(fit);
+}
+function flip() {                           // swap the photo but keep the view exactly where it is
+  const w = W[idx]; showAfter = !showAfter;
+  const photo = showAfter ? w.after : w.before, what = showAfter ? 'after' : 'before';
+  const img = pa.querySelector('img'), lbl = pa.querySelector('.lbl');
+  if (photo && img) { img.src = photo.src; lbl.textContent = what + ' · ' + photo.time; }
+}
+function open(i) { idx = i; showAfter = false; box.hidden = false; document.body.style.overflow = 'hidden'; render(); }
+function close() { box.hidden = true; clearInterval(flipTimer); document.body.style.overflow = ''; }
+function zoomAt(px, py, factor) {
+  const nz = Math.min(Math.max(z * factor, 1), 20); moved = true;
+  x = px - (px - x) * nz / z; y = py - (py - y) * nz / z; z = nz; apply();
+}
+for (const pane of [pa, pb]) {
+  pane.addEventListener('wheel', ev => {
+    ev.preventDefault(); const r = pane.getBoundingClientRect();
+    zoomAt(ev.clientX - r.left, ev.clientY - r.top, ev.deltaY < 0 ? 1.25 : 0.8);
+  }, {passive: false});
+  const pts = new Map(); let last = null, pinch = null;
+  pane.addEventListener('pointerdown', ev => { pane.setPointerCapture(ev.pointerId); pts.set(ev.pointerId, ev);
+    pane.classList.add('drag'); last = ev; });
+  pane.addEventListener('pointermove', ev => {
+    if (!pts.has(ev.pointerId)) return; pts.set(ev.pointerId, ev);
+    if (pts.size === 2) {                   // pinch zoom on phones
+      const [a, b] = [...pts.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      const r = pane.getBoundingClientRect();
+      if (pinch) zoomAt((a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top, d / pinch);
+      pinch = d; return;
+    }
+    x += ev.clientX - last.clientX; y += ev.clientY - last.clientY; last = ev; moved = true; apply();
+  });
+  const up = ev => { pts.delete(ev.pointerId); pinch = null; if (!pts.size) pane.classList.remove('drag'); last = ev; };
+  pane.addEventListener('pointerup', up); pane.addEventListener('pointercancel', up);
+  pane.addEventListener('dblclick', fit);
+}
+document.querySelectorAll('.pair.open').forEach(el => el.onclick = () => open(+el.dataset.i));
+document.getElementById('cmp-close').onclick = close;
+document.getElementById('cmp-reset').onclick = fit;
+document.getElementById('cmp-side').onclick = () => { mode = 'side'; render(); };
+document.getElementById('cmp-flip').onclick = () => { mode = 'flip'; render(); };
+document.getElementById('cmp-prev').onclick = () => { idx = (idx + 1) % W.length; render(); };
+document.getElementById('cmp-next').onclick = () => { idx = (idx - 1 + W.length) % W.length; render(); };
+document.addEventListener('keydown', ev => {
+  if (box.hidden) return;
+  if (ev.key === 'Escape') close();
+  else if (ev.key === ' ') { ev.preventDefault(); if (mode === 'flip') { clearInterval(flipTimer); flipTimer = null; flip(); } else { mode = 'flip'; render(); } }
+  else if (ev.key === 'f' || ev.key === 'F') { mode = 'flip'; render(); }
+  else if (ev.key === 's' || ev.key === 'S') { mode = 'side'; render(); }
+  else if (ev.key === '0') fit();
+  else if (ev.key === 'ArrowLeft') document.getElementById('cmp-prev').click();
+  else if (ev.key === 'ArrowRight') document.getElementById('cmp-next').click();
+});
+window.addEventListener('resize', () => { if (!box.hidden) fit(); });
+setInterval(() => { if (box.hidden) location.reload(); }, 300000);   // refresh, but never under the viewer
+"""
 
 
 def render_waterings(settings: ServerSettings, now: datetime, recent: int = 30) -> str:
@@ -504,11 +649,18 @@ def render_waterings(settings: ServerSettings, now: datetime, recent: int = 30) 
     charts = "".join(_weekly_chart(p, by_plant[p], weeks, top) for p in plants)
 
     # newest waterings with their before/after photos
-    cards = []
+    cards, viewer = [], []
     for w in reversed(history[-recent:]):
         before, after = archive.watering_photos(settings.archive_dir, w)
+        has_photo = before is not None or after is not None
+        attrs = ""
+        if has_photo:
+            attrs = f' class="pair open" data-i="{len(viewer)}" title="Compare before and after"'
+            viewer.append({"plant": w.plant, "when": f"{w.when:%a %d %b %H:%M}", "ml": round(w.amount_ml),
+                           "before": _photo_data(before, settings.archive_dir),
+                           "after": _photo_data(after, settings.archive_dir)})
         cards.append(
-            f'<div class="card"><div class="pair">'
+            f'<div class="card"><div{attrs or " class=\"pair\""}>'
             f'{_figure(before, settings.archive_dir, "before")}'
             f'{_figure(after, settings.archive_dir, "after")}</div>'
             f'<div class="caption"><span class="big">{e(w.plant)}</span>'
@@ -520,6 +672,11 @@ def render_waterings(settings: ServerSettings, now: datetime, recent: int = 30) 
             f'<div class="grid">{charts}</div></section>'
             f'<section><h2>Recent waterings <span class="muted">(newest first, before and 30 min after)'
             f'</span></h2><div class="list">{"".join(cards)}</div></section>')
+    if viewer:
+        body += (f'<p class="muted">Click a pair to compare both photos full screen.</p>{COMPARE_HTML}'
+                 f'<script>{COMPARE_JS.replace("WATERINGS", json.dumps(viewer).replace("</", "<" + chr(92) + "/"))}'
+                 f'</script>')
+        return layout("Waterings", "Waterings", body)     # the script refreshes, except while comparing
     return layout("Waterings", "Waterings", body, refresh=300)
 
 

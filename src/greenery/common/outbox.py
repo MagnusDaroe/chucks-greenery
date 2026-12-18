@@ -15,12 +15,10 @@ Notes for whoever collects these (the server):
 
 from __future__ import annotations
 
-import csv
 import re
 from datetime import datetime
 from pathlib import Path
 
-from greenery.common.history import WATERING_FIELDS, append_row
 
 
 def outbox_dir(data_dir: Path) -> Path:
@@ -52,18 +50,3 @@ def image_path(data_dir: Path, when: datetime, camera: str, kind: str,
     while path.exists():
         path, n = folder / f"{stem}-{n}.jpg", n + 1
     return path
-
-
-def migrate_legacy_waterings(data_dir: Path) -> int:
-    """Move rows from the old single data/waterings.csv into daily outbox files."""
-    legacy = data_dir / "waterings.csv"
-    if not legacy.exists():
-        return 0
-    with legacy.open(newline="") as f:
-        rows = list(csv.DictReader(f))
-    for row in rows:
-        when = datetime.fromisoformat(row["timestamp"]).astimezone()
-        append_row(watering_csv(data_dir, when), WATERING_FIELDS,
-                   {k: row.get(k, "") for k in WATERING_FIELDS})
-    legacy.rename(legacy.with_name("waterings.csv.migrated"))
-    return len(rows)
