@@ -12,3 +12,6 @@ dir = ""                                 # where photos + CSVs are kept; "" = <r
 [web]
 host = "0.0.0.0"                         # listen on all interfaces (LAN + Tailscale)
 port = 8080                              # open http://<server>:8080
+
+[vision]
+counts = "~/chucks-greenery-vision/results/counts.csv"   # leaf/fruit counts per photo; "" = no plant health card

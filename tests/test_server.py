@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from greenery.common.config import ConfigError  # noqa: E402
 from greenery.common import system  # noqa: E402
-from greenery.server import archive, pull, web  # noqa: E402
+from greenery.server import archive, health, pull, web  # noqa: E402
 from greenery.server.settings import ServerSettings, load_server_settings  # noqa: E402
 
 logging.disable(logging.CRITICAL)
@@ -249,6 +249,57 @@ class PiStatusAndWateringsTests(unittest.TestCase):
         stale = web.render_system(self.s, info, pi, NOW + timedelta(hours=2))
         self.assertIn("hasn't reported", stale)
         self.assertEqual(archive.pi_status(self.root / "nothing"), {})
+
+
+COUNTS_CSV = """photo,taken,camera,kind,leaves,fruit,leaf_area_pct,model,counted
+2026-12-05/a.jpg,2026-12-05T08:00:00,cam1,timelapse,70,0,15.00,r002-aaaa1111,x
+2026-12-05/b.jpg,2026-12-05T09:00:00,cam1,timelapse,74,1,15.50,r002-aaaa1111,x
+2026-12-12/c.jpg,2026-12-12T06:00:00,cam1,timelapse,,,,r002-aaaa1111,x
+2026-12-12/d.jpg,2026-12-12T08:00:00,cam1,timelapse,80,1,17.00,r002-aaaa1111,x
+2026-12-12/e.jpg,2026-12-12T09:00:00,cam1,health,90,2,18.00,r002-aaaa1111,x
+2026-12-12/f.jpg,2026-12-12T10:00:00,cam1,timelapse,82,1,17.20,r002-aaaa1111,x
+"""
+
+
+class HealthTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.csv = self.root / "counts.csv"
+        self.csv.write_text(COUNTS_CSV)
+        base = settings_for(self.root, self.root / "pi-repo")
+        self.s = dataclasses.replace(base, vision_counts=self.csv)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_daily_median_skips_dark_photos(self):
+        days = health.daily(health.load_counts(self.csv))
+        self.assertEqual([d.day.day for d in days], [5, 12])
+        last = days[-1]
+        self.assertEqual((last.leaves, last.low, last.high, last.fruit, last.photos), (82, 80, 90, 1, 3))
+        self.assertEqual(days[0].leaves, 72)
+
+    def test_card_on_main_page(self):
+        page = web.render_page(self.s, self.root / "data", datetime(2026, 12, 12, 11, 0))
+        self.assertIn("Plant health", page)
+        self.assertIn('<div class="n">82</div>', page)                 # the newest photo, 10:00
+        self.assertIn("+10", page)                                     # 82 vs 72 a week earlier
+        self.assertIn("Counted by round 002", page)
+        self.assertIn("Sat 12 Dec: 82 leaves (median of 3 photos, 80-90), 1 fruit, leaf area 17.2 %", page)
+
+    def test_recount_in_progress_and_missing_file(self):
+        self.csv.write_text(COUNTS_CSV + "2026-12-12/g.jpg,2026-12-12T11:00:00,cam1,timelapse,95,1,18,r003-bbbb2222,y\n")
+        page = web.render_page(self.s, self.root / "data", datetime(2026, 12, 12, 12, 0))
+        self.assertIn("the counts are being redone", page)
+        self.csv.unlink()
+        self.assertIn("No leaf counts yet", web.render_page(self.s, self.root / "data", NOW))
+        off = settings_for(self.root, self.root / "pi-repo")           # [vision] not configured
+        self.assertNotIn("Plant health", web.render_page(off, self.root / "data", NOW))
+
+    def test_model_label(self):
+        self.assertEqual(health.model_label("r003-1a2b3c4d"), "round 003")
+        self.assertEqual(health.model_label("medium_opensource-4e19fc5d"), "medium_opensource")
 
 
 class TimelapsePageTests(unittest.TestCase):

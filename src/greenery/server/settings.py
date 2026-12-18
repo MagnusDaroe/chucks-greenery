@@ -17,6 +17,7 @@ class ServerSettings:
     archive_dir: Path
     web_host: str
     web_port: int
+    vision_counts: Path | None = None   # leaf counts from chucks-greenery-vision; None = off
 
     @property
     def pi_outbox(self) -> str:
@@ -51,6 +52,10 @@ def load_server_settings(path: Path, data_dir: Path) -> ServerSettings:
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise ConfigError("server.toml [web]: port must be 1-65535")
 
+    counts = data.get("vision", {}).get("counts", "")
+    if not isinstance(counts, str):
+        raise ConfigError("server.toml [vision]: counts must be text")
+
     archive_dir = archive.get("dir", "")
     if not isinstance(archive_dir, str):
         raise ConfigError("server.toml [archive]: dir must be text")
@@ -58,4 +63,5 @@ def load_server_settings(path: Path, data_dir: Path) -> ServerSettings:
         pi_host=pi["host"], pi_user=pi["user"], pi_repo=pi["repo"],
         archive_dir=Path(archive_dir).expanduser() if archive_dir else data_dir / "archive",
         web_host=str(web.get("host", "0.0.0.0")), web_port=port,
+        vision_counts=Path(counts).expanduser() if counts else None,
     )

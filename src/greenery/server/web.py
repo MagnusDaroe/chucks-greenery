@@ -27,11 +27,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from greenery.common.config import ConfigError
-from greenery.common.paths import DEFAULT_DATA, DEFAULT_SERVER_CONFIG
+from greenery.common.config import ConfigError, load_config
+from greenery.common.paths import DEFAULT_CONFIG, DEFAULT_DATA, DEFAULT_SERVER_CONFIG
 from greenery.common.state import read_json
 from greenery.common import system
-from greenery.server import archive
+from greenery.server import archive, health
 from greenery.server.pull import STATUS_FILE
 from greenery.server.settings import ServerSettings, load_server_settings
 
@@ -96,10 +96,8 @@ STYLE = """
   #cmp .bar { display: flex; gap: .5rem; align-items: center; padding: .45rem .7rem;
               background: #1d1d1d; white-space: nowrap; min-width: 0; }
   #cmp .bar .t { font-weight: 600; margin-right: auto; overflow: hidden; text-overflow: ellipsis; }
-  @media (max-width: 1100px) { #cmp .bar .hint { display: none; } }
   #cmp .bar button { background: #333; color: #eee; border: 1px solid #555; border-radius: 5px; }
   #cmp .bar button.on { background: #5b9a45; border-color: #5b9a45; }
-  #cmp .bar .hint { color: #999; font-size: .8rem; }
   #cmp .view { display: flex; gap: 4px; min-height: 0; }
   #cmp .view.stack { flex-direction: column; }      /* portrait phone: before above after */
   #cmp .pane { min-width: 0; min-height: 0; }
@@ -111,6 +109,24 @@ STYLE = """
                     padding: .2rem .5rem; border-radius: 4px; font-size: .9rem; z-index: 1; }
   #cmp .pane .missing { position: absolute; inset: 0; display: flex; align-items: center;
                         justify-content: center; color: #888; }
+  /* leaf counts from chucks-greenery-vision (main page) */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .75rem;
+           margin-bottom: .75rem; }
+  .tile .n { font-size: 1.6rem; font-weight: 600; }
+  .tile .l { font-size: .8rem; color: #5d6b58; }
+  .trendbox { position: relative; margin-top: 1.2rem; }
+  .trendbox .yl { position: absolute; left: 0; transform: translateY(-115%); font-size: .75rem; color: #5d6b58; }
+  .trend { width: 100%; height: 170px; display: block; overflow: visible; }
+  .trend * { vector-effect: non-scaling-stroke; }
+  .trend .grid { stroke: #e3e8de; stroke-width: 1; }
+  .trend .range { fill: #5b9a45; opacity: .18; }
+  .trend .line { fill: none; stroke: #3d6b2f; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .trend .pt line { stroke-linecap: round; }
+  .trend .ring { stroke: #fff; stroke-width: 11; }
+  .trend .dot { stroke: #3d6b2f; stroke-width: 7; }
+  .trend .hit { stroke: rgba(0,0,0,0); stroke-width: 26; pointer-events: stroke; }
+  .trend .pt:hover .dot { stroke-width: 11; } .trend .pt:hover .ring { stroke-width: 15; }
+  details summary { cursor: pointer; color: #3d6b2f; margin-top: .5rem; }
   .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; }
 """
 
@@ -205,9 +221,103 @@ def render_page(settings: ServerSettings, data_dir: Path, now: datetime) -> str:
         if now - reported > PI_STALE:
             pull_html += ' <span class="error">That is longer ago than expected.</span>'
 
-    body = (f'{photo_html}<section><h2>Watering</h2>{waterings_html}</section>'
+    body = (f'{photo_html}{_health_section(settings, now)}<section><h2>Watering</h2>{waterings_html}</section>'
             f'<section class="muted">{pull_html}</section>')
     return layout("Latest", "Latest", body, refresh=300)
+
+
+def _camera_plants() -> dict[str, tuple[str, ...]]:
+    try:
+        return {name: cam.plants for name, cam in load_config(DEFAULT_CONFIG).cameras.items()}
+    except (ConfigError, OSError):
+        return {}
+
+
+def _nice_top(value: float) -> int:
+    for step in (10, 20, 25, 50, 100, 200, 250, 500, 1000):
+        if value <= step * 5:
+            return max(step, int(-(-value // step) * step))
+    return int(value) + 1
+
+
+def _trend_svg(days: list[health.Day], camera: str) -> str:
+    """Daily median leaf count as a line, the day's lowest-highest count as a band behind it."""
+    w, h, left, right, top, bottom = 640, 170, 6, 6, 18, 4   # axis text is HTML: readable on a phone too
+    ymax = _nice_top(max(d.high for d in days) * 1.1)
+    first, last = days[0].day.toordinal(), days[-1].day.toordinal()
+    span = max(last - first, 1)
+    def X(d: health.Day) -> float:
+        return left + (w - left - right) * ((d.day.toordinal() - first) / span if last > first else .5)
+    def Y(v: float) -> float:
+        return top + (h - top - bottom) * (1 - v / ymax)
+    ticks = (0, ymax // 2, ymax)
+    grid = "".join(f'<line class="grid" x1="0" x2="{w}" y1="{Y(v):.1f}" y2="{Y(v):.1f}"/>' for v in ticks)
+    ylabels = "".join(f'<span class="yl" style="top:{100 * Y(v) / h:.1f}%">{v}</span>' for v in ticks if v)
+    band = ""
+    if len(days) > 1:
+        pts = [f"{X(d):.1f},{Y(d.high):.1f}" for d in days] + [f"{X(d):.1f},{Y(d.low):.1f}" for d in reversed(days)]
+        band = f'<polygon class="range" points="{" ".join(pts)}"/>'
+    line = (f'<polyline class="line" points="{" ".join(f"{X(d):.1f},{Y(d.leaves):.1f}" for d in days)}"/>'
+            if len(days) > 1 else "")
+    dots = []
+    for d in days:
+        area = f", leaf area {d.leaf_area:.1f} %" if d.leaf_area is not None else ""
+        tip = (f"{d.day:%a %d %b}: {d.leaves:.0f} leaves (median of {d.photos} photo{'s' if d.photos != 1 else ''}, "
+               f"{d.low}-{d.high}), {d.fruit:.0f} fruit{area}")
+        # zero-length round-capped lines: stay round when the chart stretches to the screen width
+        at = f'x1="{X(d):.1f}" y1="{Y(d.leaves):.1f}" x2="{X(d):.1f}" y2="{Y(d.leaves):.1f}"'
+        dots.append(f'<g class="pt"><title>{e(tip)}</title><line class="hit" {at}/>'
+                    f'<line class="ring" {at}/><line class="dot" {at}/></g>')
+    xlab = (f'<div class="axis"><span>{days[0].day:%d %b}</span><span>{days[-1].day:%d %b}</span></div>'
+            if len(days) > 1 else f'<div class="axis" style="justify-content:center"><span>{days[0].day:%d %b}</span></div>')
+    return (f'<div class="trendbox"><svg class="trend" viewBox="0 0 {w} {h}" preserveAspectRatio="none" role="img" '
+            f'aria-label="{e(camera)}: leaves counted per day, {days[0].day:%d %b} to {days[-1].day:%d %b}">'
+            f'{grid}{band}{line}{"".join(dots)}</svg>{ylabels}</div>{xlab}')
+
+
+def _health_section(settings: ServerSettings, now: datetime) -> str:
+    if settings.vision_counts is None:
+        return ""
+    cameras = health.by_camera(health.load_counts(settings.vision_counts))
+    if not cameras:
+        return ('<section><h2>Plant health</h2><div class="card stat muted">No leaf counts yet. '
+                'The vision loop counts new photos every hour.</div></section>')
+    plants = _camera_plants()
+    cards = []
+    for camera, counts in cameras.items():
+        days = health.daily(counts)
+        latest, today = counts[-1], days[-1]
+        week_ago = [d for d in days if (today.day - d.day).days >= 7]
+        if week_ago:
+            change = today.leaves - week_ago[-1].leaves
+            change_html = (f'<div class="n">{change:+.0f}</div>'
+                           f'<div class="l">leaves since {week_ago[-1].day:%d %b} (daily median)</div>')
+        else:
+            change_html = '<div class="n">–</div><div class="l">change over a week: needs 7 days of counts</div>'
+        area = f"{latest.leaf_area:.1f} %" if latest.leaf_area is not None else "–"
+        tiles = (f'<div class="tiles">'
+                 f'<div class="tile"><div class="n">{latest.leaves}</div>'
+                 f'<div class="l">leaves · {latest.taken:%d %b %H:%M} ({_ago(latest.taken, now)})</div></div>'
+                 f'<div class="tile"><div class="n">{latest.fruit}</div><div class="l">fruit</div></div>'
+                 f'<div class="tile"><div class="n">{area}</div><div class="l">of the photo is leaf</div></div>'
+                 f'<div class="tile">{change_html}</div></div>')
+        rows = "".join(f"<tr><td>{d.day:%a %d %b}</td><td>{d.leaves:.0f}</td><td>{d.low}-{d.high}</td>"
+                       f"<td>{d.fruit:.0f}</td><td>{'' if d.leaf_area is None else f'{d.leaf_area:.1f} %'}</td>"
+                       f"<td>{d.photos}</td></tr>" for d in reversed(days))
+        table = ('<details><summary>Per day</summary><table><tr><th>Day</th><th>Leaves (median)</th>'
+                 '<th>Range</th><th>Fruit</th><th>Leaf area</th><th>Photos</th></tr>' + rows + '</table></details>')
+        models = {c.model for c in counts}
+        model_note = (" A better model was just promoted: the counts are being redone."
+                      if len(models) > 1 else f" Counted by {e(health.model_label(latest.model))}.")
+        watching = plants.get(camera)
+        title = f'{e(camera)} <span class="muted">· {e(", ".join(watching))}</span>' if watching else e(camera)
+        cards.append(
+            f'<div class="card stat"><h3>{title}</h3>{tiles}'
+            f'<h3><span class="muted">Leaves per day: median line, lowest-highest band</span></h3>'
+            f'{_trend_svg(days, camera)}{table}'
+            f'<p class="muted" style="font-size:.85rem;margin:.5rem 0 0">Counts everything the camera sees.'
+            f'{model_note} Every photo is counted again whenever a better model is promoted.</p></div>')
+    return f'<section><h2>Plant health</h2>{"".join(cards)}</section>'
 
 
 def _plants_table(archive_dir: Path, pi: dict, now: datetime) -> str:
@@ -505,12 +615,11 @@ def _photo_data(photo: archive.Photo | None, archive_dir: Path) -> dict | None:
 COMPARE_HTML = """
 <div id="cmp" hidden>
   <div class="bar"><span class="t" id="cmp-t"></span>
-    <button id="cmp-side" class="on" title="S">Side by side</button>
-    <button id="cmp-flip" title="F">Flip</button>
-    <button id="cmp-reset" title="0">Fit</button>
-    <button id="cmp-prev" title="←">‹</button><button id="cmp-next" title="→">›</button>
-    <button id="cmp-close" title="Esc">✕</button>
-    <span class="hint">scroll = zoom both · drag = move both · space = flip · ← →</span>
+    <button id="cmp-side" class="on" title="Both photos next to each other (S). Scroll or pinch to zoom both, drag to move both.">Side by side</button>
+    <button id="cmp-flip" title="One photo, switching between before and after in place (F). Space switches by hand.">Flip</button>
+    <button id="cmp-reset" title="Show the whole photos again (0 or double-click)">Fit</button>
+    <button id="cmp-prev" title="Older watering (←)">‹</button><button id="cmp-next" title="Newer watering (→)">›</button>
+    <button id="cmp-close" title="Close (Esc)">✕</button>
   </div>
   <div class="view"><div class="pane" id="pa"></div><div class="pane" id="pb"></div></div>
 </div>"""
