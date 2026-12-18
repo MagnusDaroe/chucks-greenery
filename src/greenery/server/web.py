@@ -110,30 +110,41 @@ STYLE = """
   #cmp .pane .missing { position: absolute; inset: 0; display: flex; align-items: center;
                         justify-content: center; color: #888; }
   /* leaf counts from chucks-greenery-vision (main page) */
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .75rem;
-           margin-bottom: .75rem; }
-  .tile .n { font-size: 1.6rem; font-weight: 600; }
+  .tiles { display: flex; flex-wrap: wrap; gap: .5rem 2rem; margin: .25rem 0 1rem; }
+  .tile .n { font-size: 1.5rem; font-weight: 600; line-height: 1.2; }
   .tile .l { font-size: .8rem; color: #5d6b58; }
-  .trendbox { position: relative; margin-top: 1.2rem; }
-  .trendbox .yl { position: absolute; left: 0; transform: translateY(-115%); font-size: .75rem; color: #5d6b58; }
-  .trend { width: 100%; height: 170px; display: block; overflow: visible; }
-  .trend * { vector-effect: non-scaling-stroke; }
-  .trend .grid { stroke: #e3e8de; stroke-width: 1; }
-  .trend .range { fill: #5b9a45; opacity: .18; }
-  .trend .line { fill: none; stroke: #3d6b2f; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-  .trend .pt line { stroke-linecap: round; }
-  .trend .ring { stroke: #fff; stroke-width: 11; }
-  .trend .dot { stroke: #3d6b2f; stroke-width: 7; }
-  .trend .hit { stroke: rgba(0,0,0,0); stroke-width: 26; pointer-events: stroke; }
-  .trend .pt:hover .dot { stroke-width: 11; } .trend .pt:hover .ring { stroke-width: 15; }
-  details summary { cursor: pointer; color: #3d6b2f; margin-top: .5rem; }
-  .trend .estrange { fill: #a8641c; opacity: .12; }
-  .trend .estline { fill: none; stroke: #a8641c; stroke-width: 2; stroke-dasharray: 6 4; }
-  .trend .estdot { stroke: #a8641c; stroke-width: 6; }
-  .legend { display: flex; gap: 1.2rem; flex-wrap: wrap; font-size: .8rem; color: #5d6b58; margin: .25rem 0 0; }
-  .legend i { display: inline-block; width: 18px; height: 0; border-top: 2px solid #3d6b2f;
-              vertical-align: middle; margin-right: .35rem; }
+  .tile[title] { cursor: help; }
+  .charthead { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem;
+               flex-wrap: wrap; font-size: .85rem; color: #5d6b58; }
+  .legend { display: flex; gap: 1rem; font-size: .8rem; color: #5d6b58; }
+  .legend i { display: inline-block; width: 16px; border-top: 2px solid #3d6b2f; vertical-align: middle; margin-right: .3rem; }
   .legend i.est { border-top: 2px dashed #a8641c; }
+  .trendbox { position: relative; margin-top: 1rem; touch-action: pan-y; cursor: crosshair; }
+  .trendbox .yl { position: absolute; left: 0; transform: translateY(-115%); font-size: .7rem; color: #8a9585; }
+  .trend { width: 100%; height: 160px; display: block; overflow: visible; }
+  .trend * { vector-effect: non-scaling-stroke; }
+  .trend .grid { stroke: #eef1ea; stroke-width: 1; }
+  .trend .range { fill: #5b9a45; opacity: .16; }
+  .trend .line { fill: none; stroke: #3d6b2f; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .trend .estrange { fill: #a8641c; opacity: .10; }
+  .trend .estline { fill: none; stroke: #a8641c; stroke-width: 2; stroke-dasharray: 6 4; }
+  .trendbox .mk { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%;
+                  background: #3d6b2f; box-shadow: 0 0 0 2px #fff; pointer-events: none; }
+  .trendbox .mk.hc { width: 12px; height: 12px; margin: -6px 0 0 -6px; }
+  .trendbox .mk.he { width: 12px; height: 12px; margin: -6px 0 0 -6px; background: #a8641c; }
+  .trendbox .cross { position: absolute; top: 0; bottom: 0; border-left: 1px solid #c9d1c3; pointer-events: none; }
+  .trendbox .tip { position: absolute; top: 0; background: #fff; border: 1px solid #dfe5da; border-radius: 8px;
+                   box-shadow: 0 2px 8px rgba(0,0,0,.12); padding: .45rem .65rem; font-size: .8rem;
+                   white-space: nowrap; pointer-events: none; z-index: 2; }
+  .trendbox .tip b { display: block; margin-bottom: .2rem; }
+  .trendbox .tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #3d6b2f; margin-right: .4rem; }
+  .trendbox .tip i.e { background: #a8641c; }
+  .trendbox .tip span { color: #8a9585; margin-left: .3rem; }
+  .trendbox .tip .sub { color: #5d6b58; margin-top: .2rem; }
+  .foot { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap;
+          font-size: .78rem; margin-top: .6rem; }
+  .foot details { font-size: .85rem; }
+  details summary { cursor: pointer; color: #3d6b2f; }
   /* Chuck-vision: the model's leaf/fruit outlines over a photo (off by default) */
   .cv { position: relative; }
   .cv svg.cvo { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
@@ -260,57 +271,88 @@ def _nice_top(value: float) -> int:
     return int(value) + 1
 
 
-def _trend_svg(days: list[health.Day], camera: str, est: dict | None = None) -> str:
-    """Daily median leaf count as a line, the day's lowest-highest count as a band behind it.
+def _nice_floor(value: float, top: int) -> int:
+    step = max(top // 4, 1)
+    low = int(value // step * step)
+    return 0 if low < step else low
 
-    est (from the test set): a dashed line at median × factor, its band median × low .. × high.
-    """
-    w, h, left, right, top, bottom = 640, 170, 6, 6, 18, 4   # axis text is HTML: readable on a phone too
-    peak = max(max(d.high for d in days), max(d.leaves for d in days) * est["high"] if est else 0)
-    ymax = _nice_top(peak * 1.1)
+
+def _trend_svg(days: list[health.Day], camera: str, est: dict | None = None) -> str:
+    """Leaves per day: counted (solid, band = the day's lowest-highest) and, with a test-set
+    calibration, estimated real (dashed, band = its uncertainty). Hovering anywhere snaps to a day."""
+    w, h, top, bottom = 640, 160, 8, 8                 # axis text and the hover box are HTML
+    lows = [d.low for d in days] + ([d.leaves * est["low"] for d in days] if est else [])
+    highs = [d.high for d in days] + ([d.leaves * est["high"] for d in days] if est else [])
+    ymax = _nice_top(max(highs) * 1.08)
+    ymin = _nice_floor(min(lows) * 0.9, ymax)
     first, last = days[0].day.toordinal(), days[-1].day.toordinal()
     span = max(last - first, 1)
+    pad = 12
     def X(d: health.Day) -> float:
-        return left + (w - left - right) * ((d.day.toordinal() - first) / span if last > first else .5)
+        return pad + (w - 2 * pad) * ((d.day.toordinal() - first) / span if last > first else .5)
     def Y(v: float) -> float:
-        return top + (h - top - bottom) * (1 - v / ymax)
-    ticks = (0, ymax // 2, ymax)
+        return top + (h - top - bottom) * (1 - (v - ymin) / (ymax - ymin))
+    ticks = (ymin, (ymin + ymax) // 2, ymax)
     grid = "".join(f'<line class="grid" x1="0" x2="{w}" y1="{Y(v):.1f}" y2="{Y(v):.1f}"/>' for v in ticks)
-    ylabels = "".join(f'<span class="yl" style="top:{100 * Y(v) / h:.1f}%">{v}</span>' for v in ticks if v)
-    band = ""
-    if len(days) > 1:
-        pts = [f"{X(d):.1f},{Y(d.high):.1f}" for d in days] + [f"{X(d):.1f},{Y(d.low):.1f}" for d in reversed(days)]
-        band = f'<polygon class="range" points="{" ".join(pts)}"/>'
-    line = (f'<polyline class="line" points="{" ".join(f"{X(d):.1f},{Y(d.leaves):.1f}" for d in days)}"/>'
-            if len(days) > 1 else "")
-    est_svg = ""
+    ylabels = "".join(f'<span class="yl" style="top:{100 * Y(v) / h:.1f}%">{v}</span>' for v in ticks)
+
+    def series(cls_band: str, cls_line: str, mid, lo, hi) -> str:
+        if len(days) < 2:
+            return ""
+        band = [f"{X(d):.1f},{Y(hi(d)):.1f}" for d in days] + [f"{X(d):.1f},{Y(lo(d)):.1f}" for d in reversed(days)]
+        line = " ".join(f"{X(d):.1f},{Y(mid(d)):.1f}" for d in days)
+        return f'<polygon class="{cls_band}" points="{" ".join(band)}"/><polyline class="{cls_line}" points="{line}"/>'
+
+    svg = ""
     if est:
-        if len(days) > 1:
-            pts = ([f"{X(d):.1f},{Y(d.leaves * est['high']):.1f}" for d in days]
-                   + [f"{X(d):.1f},{Y(d.leaves * est['low']):.1f}" for d in reversed(days)])
-            est_svg = (f'<polygon class="estrange" points="{" ".join(pts)}"/>'
-                       f'<polyline class="estline" points="'
-                       f'{" ".join(f"{X(d):.1f},{Y(d.leaves * est["factor"]):.1f}" for d in days)}"/>')
-        else:
-            d = days[0]
-            est_svg = (f'<line class="estdot" x1="{X(d):.1f}" y1="{Y(d.leaves * est["factor"]):.1f}" '
-                       f'x2="{X(d):.1f}" y2="{Y(d.leaves * est["factor"]):.1f}"/>')
-    dots = []
+        svg += series("estrange", "estline", lambda d: d.leaves * est["factor"],
+                      lambda d: d.leaves * est["low"], lambda d: d.leaves * est["high"])
+    svg += series("range", "line", lambda d: d.leaves, lambda d: d.low, lambda d: d.high)
+
+    data = []
     for d in days:
-        area = f", leaf area {d.leaf_area:.1f} %" if d.leaf_area is not None else ""
-        guess = (f"; estimated {d.leaves * est['factor']:.0f} real "
-                 f"({d.leaves * est['low']:.0f}-{d.leaves * est['high']:.0f})" if est else "")
-        tip = (f"{d.day:%a %d %b}: {d.leaves:.0f} leaves counted (median of {d.photos} photo{'s' if d.photos != 1 else ''}, "
-               f"{d.low}-{d.high}){guess}, {d.fruit:.0f} fruit{area}")
-        # zero-length round-capped lines: stay round when the chart stretches to the screen width
-        at = f'x1="{X(d):.1f}" y1="{Y(d.leaves):.1f}" x2="{X(d):.1f}" y2="{Y(d.leaves):.1f}"'
-        dots.append(f'<g class="pt"><title>{e(tip)}</title><line class="hit" {at}/>'
-                    f'<line class="ring" {at}/><line class="dot" {at}/></g>')
+        item = {"day": f"{d.day:%a %d %b}", "x": round(100 * X(d) / w, 2), "y": round(100 * Y(d.leaves) / h, 2),
+                "n": round(d.leaves), "lo": d.low, "hi": d.high, "photos": d.photos, "fruit": round(d.fruit),
+                "area": None if d.leaf_area is None else round(d.leaf_area, 1)}
+        if est:
+            item.update(ey=round(100 * Y(d.leaves * est["factor"]) / h, 2), e=round(d.leaves * est["factor"]),
+                        elo=round(d.leaves * est["low"]), ehi=round(d.leaves * est["high"]))
+        data.append(item)
+    dots = "".join(f'<span class="mk c" style="left:{x["x"]}%;top:{x["y"]}%"></span>' for x in data)
     xlab = (f'<div class="axis"><span>{days[0].day:%d %b}</span><span>{days[-1].day:%d %b}</span></div>'
             if len(days) > 1 else f'<div class="axis" style="justify-content:center"><span>{days[0].day:%d %b}</span></div>')
-    return (f'<div class="trendbox"><svg class="trend" viewBox="0 0 {w} {h}" preserveAspectRatio="none" role="img" '
-            f'aria-label="{e(camera)}: leaves counted per day, {days[0].day:%d %b} to {days[-1].day:%d %b}">'
-            f'{grid}{est_svg}{band}{line}{"".join(dots)}</svg>{ylabels}</div>{xlab}')
+    return (f'<div class="trendbox" data-days="{e(json.dumps(data))}">'
+            f'<svg class="trend" viewBox="0 0 {w} {h}" preserveAspectRatio="none" role="img" '
+            f'aria-label="{e(camera)}: leaves per day, {days[0].day:%d %b} to {days[-1].day:%d %b}">{grid}{svg}</svg>'
+            f'{ylabels}{dots}<span class="cross" hidden></span><span class="mk hc" hidden></span>'
+            f'<span class="mk he" hidden></span><div class="tip" hidden></div></div>{xlab}')
+
+
+TREND_JS = """
+// hover anywhere over a leaf chart: snap to the nearest day, show its numbers
+document.querySelectorAll('.trendbox[data-days]').forEach(box => {
+  const days = JSON.parse(box.dataset.days);
+  const [cross, hc, he, tip] = ['.cross', '.hc', '.he', '.tip'].map(s => box.querySelector(s));
+  function at(ev) {
+    const r = box.getBoundingClientRect(), fx = (ev.clientX - r.left) / r.width * 100;
+    const d = days.reduce((a, b) => Math.abs(b.x - fx) < Math.abs(a.x - fx) ? b : a);
+    cross.style.left = hc.style.left = he.style.left = d.x + '%';
+    hc.style.top = d.y + '%'; cross.hidden = hc.hidden = false;
+    if (d.e !== undefined) { he.style.top = d.ey + '%'; he.hidden = false; }
+    tip.innerHTML = '<b>' + d.day + '</b>'
+      + (d.e !== undefined ? '<div><i class="e"></i>≈ ' + d.e + ' estimated <span>' + d.elo + '–' + d.ehi + '</span></div>' : '')
+      + '<div><i></i>' + d.n + ' counted <span>' + d.lo + '–' + d.hi + '</span></div>'
+      + '<div class="sub">' + d.fruit + ' fruit' + (d.area !== null ? ' · ' + d.area + ' % leaf' : '')
+      + ' · ' + d.photos + ' photo' + (d.photos === 1 ? '' : 's') + '</div>';
+    tip.hidden = false;
+    tip.style.left = d.x > 60 ? '' : 'calc(' + d.x + '% + 12px)';
+    tip.style.right = d.x > 60 ? 'calc(' + (100 - d.x) + '% + 12px)' : '';
+  }
+  box.addEventListener('pointermove', at);
+  box.addEventListener('pointerdown', at);
+  box.addEventListener('pointerleave', () => { cross.hidden = hc.hidden = he.hidden = tip.hidden = true; });
+});
+"""
 
 
 def _health_section(settings: ServerSettings, now: datetime) -> str:
@@ -321,56 +363,57 @@ def _health_section(settings: ServerSettings, now: datetime) -> str:
         return ('<section><h2>Plant health</h2><div class="card stat muted">No leaf counts yet. '
                 'The vision loop counts new photos every hour.</div></section>')
     plants = _camera_plants()
+    cal = health.calibration(settings.vision_counts)
     cards = []
     for camera, counts in cameras.items():
         days = health.daily(counts)
         latest, today = counts[-1], days[-1]
-        week_ago = [d for d in days if (today.day - d.day).days >= 7]
-        if week_ago:
-            change = today.leaves - week_ago[-1].leaves
-            change_html = (f'<div class="n">{change:+.0f}</div>'
-                           f'<div class="l">leaves since {week_ago[-1].day:%d %b} (daily median)</div>')
-        else:
-            change_html = '<div class="n">–</div><div class="l">change over a week: needs 7 days of counts</div>'
-        area = f"{latest.leaf_area:.1f} %" if latest.leaf_area is not None else "–"
-        cal = health.calibration(settings.vision_counts)
         models = {c.model for c in counts}
         est = None
         if cal and cal.get("model") == latest.model and len(models) == 1:
             leaves_cal = cal.get("leaves") or {}
             if leaves_cal.get("factor") and leaves_cal.get("reliable"):
                 est = leaves_cal
-        tiles = (f'<div class="tiles">'
-                 f'<div class="tile"><div class="n">{latest.leaves}</div>'
-                 f'<div class="l">leaves · {latest.taken:%d %b %H:%M} ({_ago(latest.taken, now)})</div></div>'
-                 + (f'<div class="tile"><div class="n">≈ {latest.leaves * est["factor"]:.0f}</div>'
-                    f'<div class="l">leaves estimated ({latest.leaves * est["low"]:.0f}-{latest.leaves * est["high"]:.0f}): '
-                    f'on the {cal["photos"]} hand-labelled test photos the model counts {100 / est["factor"]:.0f} % of the leaves</div></div>'
-                    if est else "") +
-                 f'<div class="tile"><div class="n">{latest.fruit}</div><div class="l">fruit</div></div>'
-                 f'<div class="tile"><div class="n">{area}</div><div class="l">of the photo is leaf</div></div>'
-                 f'<div class="tile">{change_html}</div></div>')
+        week_ago = [d for d in days if (today.day - d.day).days >= 7]
+        change = f"{today.leaves - week_ago[-1].leaves:+.0f}" if week_ago else "–"
+
+        def tile(number: str, label: str, hint: str = "") -> str:
+            title = f' title="{e(hint)}"' if hint else ""
+            return f'<div class="tile"{title}><div class="n">{number}</div><div class="l">{label}</div></div>'
+        tiles = "".join([
+            tile(str(latest.leaves), "leaves counted", f"{latest.taken:%d %b %H:%M}, {_ago(latest.taken, now)}"),
+            tile(f"≈ {latest.leaves * est['factor']:.0f}", "leaves estimated",
+                 f"{latest.leaves * est['low']:.0f}-{latest.leaves * est['high']:.0f}") if est else "",
+            tile(str(latest.fruit), "fruit"),
+            tile(f"{latest.leaf_area:.1f} %" if latest.leaf_area is not None else "–", "leaf cover",
+                 "share of the photo covered by leaves"),
+            tile(change, "leaves in 7 days", "" if week_ago else "needs a week of counts"),
+        ])
         rows = "".join(f"<tr><td>{d.day:%a %d %b}</td><td>{d.leaves:.0f}</td><td>{d.low}-{d.high}</td>"
                        + (f"<td>≈ {d.leaves * est['factor']:.0f}</td>" if est else "") +
                        f"<td>{d.fruit:.0f}</td><td>{'' if d.leaf_area is None else f'{d.leaf_area:.1f} %'}</td>"
                        f"<td>{d.photos}</td></tr>" for d in reversed(days))
-        table = ('<details><summary>Per day</summary><table><tr><th>Day</th><th>Leaves counted (median)</th>'
-                 '<th>Range</th>' + ('<th>Estimated real</th>' if est else '') +
-                 '<th>Fruit</th><th>Leaf area</th><th>Photos</th></tr>' + rows + '</table></details>')
-        model_note = (" A better model was just promoted: the counts are being redone."
-                      if len(models) > 1 else f" Counted by {e(health.model_label(latest.model))}.")
+        table = ('<details><summary>Per day</summary><table><tr><th>Day</th><th>Counted</th>'
+                 '<th>Range</th>' + ('<th>Estimated</th>' if est else '') +
+                 '<th>Fruit</th><th>Leaf cover</th><th>Photos</th></tr>' + rows + '</table></details>')
+        legend = ('<div class="legend"><span><i></i>counted</span>'
+                  + ('<span><i class="est"></i>estimated</span>' if est else '') + '</div>')
+        if len(models) > 1:
+            note = "Recounting with a newly promoted model."
+        else:
+            note = f"Model: {e(health.model_label(latest.model))}"
+            if est:
+                note += (f" · finds {100 / est['factor']:.0f} % of the leaves on {cal['photos']} hand-labelled "
+                         f"test photos, so estimated = counted × {est['factor']:.2f}")
+            note += " · shading = range"
         watching = plants.get(camera)
         title = f'{e(camera)} <span class="muted">· {e(", ".join(watching))}</span>' if watching else e(camera)
         cards.append(
-            f'<div class="card stat"><h3>{title}</h3>{tiles}'
-            f'<h3><span class="muted">Leaves per day</span></h3>'
-            f'<div class="legend"><span><i></i>counted (daily median; band = the day\'s lowest-highest)</span>'
-            + (f'<span><i class="est"></i>estimated real (counted × {est["factor"]:.2f}; band = '
-               f'× {est["low"]:.2f}-{est["high"]:.2f}, from the test set)</span>' if est else '') +
-            f'</div>{_trend_svg(days, camera, est)}{table}'
-            f'<p class="muted" style="font-size:.85rem;margin:.5rem 0 0">Counts everything the camera sees.'
-            f'{model_note} Every photo is counted again whenever a better model is promoted.</p></div>')
-    return f'<section><h2>Plant health</h2>{"".join(cards)}</section>'
+            f'<div class="card stat"><h3>{title}</h3><div class="tiles">{tiles}</div>'
+            f'<div class="charthead"><span>Leaves per day</span>{legend}</div>'
+            f'{_trend_svg(days, camera, est)}'
+            f'<div class="foot"><span class="muted">{note}</span>{table}</div></div>')
+    return f'<section><h2>Plant health</h2>{"".join(cards)}<script>{TREND_JS}</script></section>'
 
 
 def _plants_table(archive_dir: Path, pi: dict, now: datetime) -> str:

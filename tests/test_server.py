@@ -273,6 +273,12 @@ class HealthTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    @staticmethod
+    def _chart_data(page: str) -> list[dict]:
+        import html
+        import re
+        return json.loads(html.unescape(re.search(r'data-days="([^"]*)"', page).group(1)))
+
     def test_daily_median_skips_dark_photos(self):
         days = health.daily(health.load_counts(self.csv))
         self.assertEqual([d.day.day for d in days], [5, 12])
@@ -284,10 +290,12 @@ class HealthTests(unittest.TestCase):
         page = web.render_page(self.s, self.root / "data", datetime(2026, 12, 12, 11, 0))
         self.assertIn("Plant health", page)
         self.assertIn('<div class="n">82</div>', page)                 # the newest photo, 10:00
-        self.assertIn("+10", page)                                     # 82 vs 72 a week earlier
-        self.assertIn("Counted by round 002", page)
-        self.assertIn("Sat 12 Dec: 82 leaves counted (median of 3 photos, 80-90), 1 fruit, leaf area 17.2 %", page)
-        self.assertNotIn("estimated", page)                            # no calibration file yet
+        self.assertIn('<div class="n">+10</div><div class="l">leaves in 7 days', page)   # 82 vs 72
+        self.assertIn("Model: round 002", page)
+        days = self._chart_data(page)                                  # what the hover box shows
+        self.assertEqual({k: days[-1][k] for k in ("day", "n", "lo", "hi", "photos", "fruit", "area")},
+                         {"day": "Sat 12 Dec", "n": 82, "lo": 80, "hi": 90, "photos": 3, "fruit": 1, "area": 17.2})
+        self.assertNotIn("leaves estimated", page)                     # no calibration file yet
         self.assertIn("Chuck-vision", page)                            # the switch (off until clicked)
 
     def test_estimate_from_test_set(self):
@@ -295,13 +303,14 @@ class HealthTests(unittest.TestCase):
                "leaves": {"factor": 1.5, "low": 1.25, "high": 1.75, "reliable": True}}
         (self.root / "calibration.json").write_text(json.dumps(cal))
         page = web.render_page(self.s, self.root / "data", datetime(2026, 12, 12, 11, 0))
-        self.assertIn("≈ 123</div>", page)                            # 82 × 1.5
-        self.assertIn("leaves estimated (102-144)", page)
-        self.assertIn("estimated 123 real (102-144)", page)            # tooltip
+        self.assertIn('title="102-144"><div class="n">≈ 123</div><div class="l">leaves estimated', page)  # 82 × 1.5
+        self.assertIn("finds 67 % of the leaves on 7 hand-labelled test photos", page)
+        self.assertEqual({k: self._chart_data(page)[-1][k] for k in ("e", "elo", "ehi")},
+                         {"e": 123, "elo": 102, "ehi": 144})
         self.assertIn('class="estline"', page)
         cal["model"] = "r001-old"                                      # made for another model: not used
         (self.root / "calibration.json").write_text(json.dumps(cal))
-        self.assertNotIn("estimated", web.render_page(self.s, self.root / "data", datetime(2026, 12, 12, 11, 0)))
+        self.assertNotIn("leaves estimated", web.render_page(self.s, self.root / "data", datetime(2026, 12, 12, 11, 0)))
 
     def test_outlines(self):
         out = self.root / "outlines" / "2026-12-12"
@@ -317,7 +326,7 @@ class HealthTests(unittest.TestCase):
     def test_recount_in_progress_and_missing_file(self):
         self.csv.write_text(COUNTS_CSV + "2026-12-12/g.jpg,2026-12-12T11:00:00,cam1,timelapse,95,1,18,r003-bbbb2222,y\n")
         page = web.render_page(self.s, self.root / "data", datetime(2026, 12, 12, 12, 0))
-        self.assertIn("the counts are being redone", page)
+        self.assertIn("Recounting with a newly promoted model", page)
         self.csv.unlink()
         self.assertIn("No leaf counts yet", web.render_page(self.s, self.root / "data", NOW))
         off = settings_for(self.root, self.root / "pi-repo")           # [vision] not configured
